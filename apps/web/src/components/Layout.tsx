@@ -1,0 +1,389 @@
+import type { BranchDto } from '@gympulse/shared';
+import {
+  Activity,
+  Building2,
+  CreditCard,
+  GitBranch,
+  HelpCircle,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageSquare,
+  QrCode,
+  ScrollText,
+  Search,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+  Tags,
+  Trophy,
+  UserCog,
+  Users,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { apiRequest } from '../lib/api';
+import { loadOfflineQueue } from '../lib/offline-queue';
+import { BrandLogo } from './BrandLogo';
+import { ConfirmDialog } from './ConfirmDialog';
+
+export function Layout({ children }: { children: ReactNode }) {
+  const { auth, logout, selectedBranchId, setSelectedBranchId } = useAuth();
+  const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [branches, setBranches] = useState<BranchDto[]>([]);
+  const [quickSearch, setQuickSearch] = useState('');
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [offlineCount, setOfflineCount] = useState(() => loadOfflineQueue().length);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+
+  useEffect(() => {
+    if (!auth || auth.role === 'super_admin' || !auth.organization) return;
+    apiRequest<{ data: BranchDto[] }>('/branches?status=active')
+      .then((res) => setBranches(res.data))
+      .catch(() => setBranches([]));
+  }, [auth]);
+
+  useEffect(() => {
+    const syncNetwork = () => {
+      setIsOnline(navigator.onLine);
+      setOfflineCount(loadOfflineQueue().length);
+    };
+    window.addEventListener('online', syncNetwork);
+    window.addEventListener('offline', syncNetwork);
+    return () => {
+      window.removeEventListener('online', syncNetwork);
+      window.removeEventListener('offline', syncNetwork);
+    };
+  }, []);
+
+  if (!auth) return null;
+
+  const isSuperAdmin = auth.role === 'super_admin';
+  const isOwner = auth.role === 'owner';
+  const isManagerOrOwner = auth.role === 'owner' || auth.role === 'branch_manager';
+
+  // Progressive disclosure: hide branch switcher when org has only 1 active branch.
+  const showBranchSwitcher = !isSuperAdmin && branches.length > 1;
+
+  const initials =
+    auth.user.fullName
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase() ?? '')
+      .join('') || 'U';
+
+  const handleLogout = async () => {
+    setConfirmLogoutOpen(false);
+    await logout();
+    navigate('/login');
+  };
+
+  const handleQuickSearch = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickSearch.trim();
+    if (!trimmed) return;
+    navigate(`/members?q=${encodeURIComponent(trimmed)}`);
+    setQuickSearch('');
+  };
+
+  return (
+    <div className="app-shell">
+      <div
+        className={`sidebar-backdrop ${menuOpen ? 'open' : ''}`}
+        onClick={() => setMenuOpen(false)}
+        aria-hidden="true"
+      />
+
+      <aside className={`sidebar ${isSuperAdmin ? 'sidebar-admin' : ''} ${menuOpen ? 'open' : ''}`}>
+        <div className="brand-header">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <BrandLogo
+              variant="dark"
+              size={32}
+              subtitle={isSuperAdmin ? undefined : 'Studio · MVP'}
+            />
+            <button
+              type="button"
+              className="btn-ghost mobile-menu-btn"
+              style={{ border: 'none', padding: 4, minHeight: 32 }}
+              onClick={() => setMenuOpen(false)}
+              aria-label="Close navigation menu"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          {isSuperAdmin && (
+            <div className="brand-sub" style={{ paddingLeft: 41, marginTop: 4 }}>
+              <span className="admin-pill">Admin</span>
+              <span>Platform Control</span>
+            </div>
+          )}
+        </div>
+
+        <nav className="nav-list" aria-label="Main navigation">
+          {isSuperAdmin ? (
+            <>
+              <div className="nav-section-label">Platform</div>
+              <NavLink to="/" end className="nav-link" onClick={() => setMenuOpen(false)}>
+                <LayoutDashboard size={17} aria-hidden="true" />
+                <span>Overview</span>
+              </NavLink>
+              <NavLink to="/admin/organizations" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Building2 size={17} aria-hidden="true" />
+                <span>Organizations</span>
+              </NavLink>
+              <NavLink to="/admin/system" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Server size={17} aria-hidden="true" />
+                <span>System & RLS</span>
+              </NavLink>
+              <div className="nav-section-label">Security & Audit</div>
+              <NavLink to="/admin/audit-logs" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <ScrollText size={17} aria-hidden="true" />
+                <span>Platform Audit</span>
+              </NavLink>
+              <NavLink to="/admin/inspect" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <ShieldAlert size={17} aria-hidden="true" />
+                <span>Audited Inspect</span>
+              </NavLink>
+            </>
+          ) : (
+            <>
+              <div className="nav-section-label">Operations</div>
+              <NavLink to="/" end className="nav-link" onClick={() => setMenuOpen(false)}>
+                <LayoutDashboard size={17} aria-hidden="true" />
+                <span>Dashboard</span>
+              </NavLink>
+              <NavLink to="/attendance" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <QrCode size={17} aria-hidden="true" />
+                <span>Attendance & QR</span>
+              </NavLink>
+              <NavLink to="/members" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Users size={17} aria-hidden="true" />
+                <span>Members & ID</span>
+              </NavLink>
+              <NavLink to="/memberships" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Tags size={17} aria-hidden="true" />
+                <span>Plans & Freezes</span>
+              </NavLink>
+              <NavLink to="/finance" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <CreditCard size={17} aria-hidden="true" />
+                <span>Payments & Finance</span>
+              </NavLink>
+              <NavLink to="/gymrank" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Trophy size={17} aria-hidden="true" />
+                <span>GymRank</span>
+              </NavLink>
+              {isManagerOrOwner && (
+                <NavLink to="/notifications" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <MessageSquare size={17} aria-hidden="true" />
+                  <span>SMS Reminders</span>
+                </NavLink>
+              )}
+
+              <div className="nav-section-label">Studio Setup</div>
+              <NavLink to="/branches" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <GitBranch size={17} aria-hidden="true" />
+                <span>Branches</span>
+              </NavLink>
+              {isManagerOrOwner && (
+                <NavLink to="/staff" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <UserCog size={17} aria-hidden="true" />
+                  <span>Staff & Roles</span>
+                </NavLink>
+              )}
+              <NavLink to="/organization" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Building2 size={17} aria-hidden="true" />
+                <span>Gym Profile</span>
+              </NavLink>
+              {isManagerOrOwner && (
+                <NavLink to="/audit-logs" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <ScrollText size={17} aria-hidden="true" />
+                  <span>Audit Log</span>
+                </NavLink>
+              )}
+              <NavLink to="/help" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <HelpCircle size={17} aria-hidden="true" />
+                <span>Help & Learn</span>
+              </NavLink>
+            </>
+          )}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-user-row">
+            <span className="sidebar-avatar" aria-hidden="true">
+              {initials}
+            </span>
+            <div className="sidebar-user-meta">
+              <div className="sidebar-user-name">{auth.user.fullName}</div>
+              <div className="sidebar-user-role">
+                {auth.role.replace('_', ' ')} {isOwner ? '· full org' : ''}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ width: '100%' }}
+            onClick={() => setConfirmLogoutOpen(true)}
+          >
+            <LogOut size={15} aria-hidden="true" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-area">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="btn btn-secondary mobile-menu-btn"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              aria-label="Open navigation menu"
+            >
+              <Menu size={18} />
+            </button>
+            <span className="topbar-org-name">
+              {isSuperAdmin ? 'Platform Control' : auth.organization?.name ?? 'GYMPULSE'}
+            </span>
+            {isSuperAdmin && (
+              <span className="status-pill" style={{ background: 'var(--pulse-100)', color: 'var(--status-danger-ink)', borderColor: 'var(--status-danger-border)' }}>
+                <ShieldCheck size={13} aria-hidden="true" />
+                <span>RLS Guarded</span>
+              </span>
+            )}
+          </div>
+
+          <div className="topbar-right">
+            {!isSuperAdmin && (
+              <form className="topbar-search" onSubmit={handleQuickSearch} role="search">
+                <span className="topbar-search-icon" aria-hidden="true">
+                  <Search size={15} />
+                </span>
+                <input
+                  type="search"
+                  placeholder="Search member or ID..."
+                  aria-label="Global member search"
+                  value={quickSearch}
+                  onChange={(e) => setQuickSearch(e.target.value)}
+                />
+              </form>
+            )}
+
+            {showBranchSwitcher && (
+              <select
+                id="branch-switcher"
+                aria-label="Active branch filter"
+                className="branch-select"
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+              >
+                {auth.allBranches && <option value="ALL">All Branches</option>}
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {!isSuperAdmin && (
+              <span
+                className={`status-pill ${isOnline && offlineCount === 0 ? 'status-pill-online' : 'status-pill-offline'}`}
+                title={offlineCount > 0 ? `${offlineCount} offline scan(s) queued` : 'Network connection status'}
+              >
+                {isOnline ? <Wifi size={13} aria-hidden="true" /> : <WifiOff size={13} aria-hidden="true" />}
+                <span>
+                  {!isOnline
+                    ? 'Offline'
+                    : offlineCount > 0
+                      ? `${offlineCount} Queued`
+                      : 'Online'}
+                </span>
+              </span>
+            )}
+
+            {isSuperAdmin && (
+              <span className="status-pill status-pill-online">
+                <Activity size={13} aria-hidden="true" />
+                <span>Live</span>
+              </span>
+            )}
+          </div>
+        </header>
+
+        <main className="content">{children}</main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="mobile-bottom-nav" aria-label="Quick mobile navigation">
+        {isSuperAdmin ? (
+          <>
+            <NavLink to="/" end className="mobile-nav-item">
+              <LayoutDashboard size={19} aria-hidden="true" />
+              <span>Overview</span>
+            </NavLink>
+            <NavLink to="/admin/organizations" className="mobile-nav-item">
+              <Building2 size={19} aria-hidden="true" />
+              <span>Gyms</span>
+            </NavLink>
+            <NavLink to="/admin/system" className="mobile-nav-item">
+              <Server size={19} aria-hidden="true" />
+              <span>System</span>
+            </NavLink>
+            <NavLink to="/admin/audit-logs" className="mobile-nav-item">
+              <ScrollText size={19} aria-hidden="true" />
+              <span>Audit</span>
+            </NavLink>
+          </>
+        ) : (
+          <>
+            <NavLink to="/" end className="mobile-nav-item">
+              <LayoutDashboard size={19} aria-hidden="true" />
+              <span>Home</span>
+            </NavLink>
+            <NavLink to="/members" className="mobile-nav-item">
+              <Users size={19} aria-hidden="true" />
+              <span>Members</span>
+            </NavLink>
+            <NavLink to="/attendance" className="mobile-nav-item mobile-nav-item-center">
+              <QrCode size={20} aria-hidden="true" />
+              <span>Check-In</span>
+            </NavLink>
+            <NavLink to="/finance" className="mobile-nav-item">
+              <CreditCard size={19} aria-hidden="true" />
+              <span>Finance</span>
+            </NavLink>
+            <button
+              type="button"
+              className="mobile-nav-item"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              onClick={() => setMenuOpen(true)}
+            >
+              <Menu size={19} aria-hidden="true" />
+              <span>More</span>
+            </button>
+          </>
+        )}
+      </nav>
+
+      <ConfirmDialog
+        open={confirmLogoutOpen}
+        title="Sign out?"
+        description={`Sign out of ${auth.user.fullName}'s session? Any unsaved changes on this page will be discarded.`}
+        confirmLabel="Sign Out"
+        danger
+        onConfirm={() => void handleLogout()}
+        onCancel={() => setConfirmLogoutOpen(false)}
+      />
+    </div>
+  );
+}

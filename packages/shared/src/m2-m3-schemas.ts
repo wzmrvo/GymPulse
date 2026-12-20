@@ -1,0 +1,331 @@
+import { z } from 'zod';
+
+const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD');
+const isoDateTimeSchema = z.string().datetime({ offset: true });
+const phoneE164Schema = z
+  .string()
+  .trim()
+  .regex(/^\+[1-9]\d{6,14}$/, 'Phone must be in E.164 format (e.g., +639171234567)');
+
+export const memberQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(['active', 'archived']).optional(),
+  branchId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(200).optional(),
+});
+
+export const createMemberSchema = z
+  .object({
+    homeBranchId: z.string().uuid(),
+    fullName: z.string().trim().min(2).max(120),
+    phoneE164: phoneE164Schema.nullable().optional(),
+    smsConsent: z.boolean().default(false),
+    smsConsentSource: z.string().trim().max(64).nullable().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict();
+
+// Strict: rejects attempts to mutate `id` or `gymId` / `gym_id` (R12).
+export const updateMemberSchema = z
+  .object({
+    fullName: z.string().trim().min(2).max(120).optional(),
+    phoneE164: phoneE164Schema.nullable().optional(),
+    homeBranchId: z.string().uuid().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+    changeReason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const smsConsentSchema = z
+  .object({
+    consent: z.boolean(),
+    source: z.string().trim().max(64).optional(),
+    optOut: z.boolean().optional(),
+  })
+  .strict();
+
+export const qrReasonSchema = z
+  .object({
+    reason: z.string().trim().min(3).max(200).default('reissue'),
+  })
+  .strict();
+
+export const createPlanSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    durationType: z.enum(['daily', 'weekly', 'monthly', 'quarterly', 'annual', 'custom']),
+    durationDays: z.number().int().min(1).max(3650).nullable().optional(),
+    priceCentavos: z.number().int().min(0).max(500_000_000),
+    currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    graceDays: z.number().int().min(0).max(90).default(0),
+    branchAccessScope: z.enum(['single', 'selected', 'all']).default('single'),
+    branchIds: z.array(z.string().uuid()).default([]),
+    freezeAllowed: z.boolean().default(false),
+  })
+  .strict()
+  .refine((v) => v.durationType !== 'custom' || (v.durationDays ?? 0) > 0, {
+    message: 'durationDays is required for custom duration plans',
+    path: ['durationDays'],
+  });
+
+export const updatePlanSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    durationType: z.enum(['daily', 'weekly', 'monthly', 'quarterly', 'annual', 'custom']).optional(),
+    durationDays: z.number().int().min(1).max(3650).nullable().optional(),
+    priceCentavos: z.number().int().min(0).max(500_000_000).optional(),
+    graceDays: z.number().int().min(0).max(90).optional(),
+    branchAccessScope: z.enum(['single', 'selected', 'all']).optional(),
+    branchIds: z.array(z.string().uuid()).optional(),
+    freezeAllowed: z.boolean().optional(),
+    status: z.enum(['active', 'archived']).optional(),
+  })
+  .strict()
+  .refine((v) => v.durationType !== 'custom' || (v.durationDays ?? 0) > 0, {
+    message: 'durationDays is required for custom duration plans',
+    path: ['durationDays'],
+  });
+
+export const assignMembershipSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    planId: z.string().uuid(),
+    startDate: isoDateSchema.optional(),
+    branchIds: z.array(z.string().uuid()).optional(),
+  })
+  .strict();
+
+export const createFreezeSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    startDate: isoDateSchema,
+    plannedEndDate: isoDateSchema,
+    reason: z.string().trim().min(3).max(400),
+    isBackdated: z.boolean().default(false),
+  })
+  .strict();
+
+export const unfreezeSchema = z
+  .object({
+    actualEndDate: isoDateSchema.optional(),
+    reason: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const checkInSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    qrToken: z.string().trim().min(8).max(256).optional(),
+    gymId: z.string().trim().min(2).max(40).optional(),
+    entryType: z.enum(['membership', 'walk_in']).default('membership'),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
+    closeStaleSessionReason: z.string().trim().min(3).max(300).optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.qrToken) || Boolean(v.gymId), {
+    message: 'Either qrToken or gymId is required',
+  });
+
+export const checkOutSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    qrToken: z.string().trim().min(8).max(256).optional(),
+    gymId: z.string().trim().min(2).max(40).optional(),
+    memberId: z.string().uuid().optional(),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.qrToken) || Boolean(v.gymId) || Boolean(v.memberId), {
+    message: 'One of qrToken, gymId, or memberId is required',
+  });
+
+export const offlineSyncItemSchema = z
+  .object({
+    idempotencyKey: z.string().trim().min(8).max(120),
+    action: z.enum(['check_in', 'check_out']),
+    branchId: z.string().uuid(),
+    qrToken: z.string().trim().min(8).max(256).optional(),
+    gymId: z.string().trim().min(2).max(40).optional(),
+    deviceCapturedAt: isoDateTimeSchema,
+  })
+  .strict()
+  .refine((v) => Boolean(v.qrToken) || Boolean(v.gymId), {
+    message: 'Either qrToken or gymId is required on offline event',
+  });
+
+export const offlineSyncBatchSchema = z
+  .object({
+    items: z.array(offlineSyncItemSchema).min(1).max(50),
+  })
+  .strict();
+
+export const correctAttendanceSchema = z
+  .object({
+    checkInAt: isoDateTimeSchema.optional(),
+    checkOutAt: isoDateTimeSchema.nullable().optional(),
+    status: z.enum(['checked_in', 'checked_out', 'unfinished', 'cancelled']).optional(),
+    isTestRecord: z.boolean().optional(),
+    reason: z.string().trim().min(5).max(400),
+  })
+  .strict();
+
+export const reviewAttendanceSchema = z
+  .object({
+    decision: z.enum(['accepted', 'rejected']),
+    reason: z.string().trim().min(3).max(400),
+  })
+  .strict();
+
+export const attendanceQuerySchema = z.object({
+  branchId: z.string().uuid().optional(),
+  syncStatus: z.enum(['accepted', 'rejected', 'needs_review']).optional(),
+  status: z.enum(['checked_in', 'checked_out', 'unfinished', 'cancelled']).optional(),
+  date: isoDateSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(200).optional(),
+});
+
+// Strict schema: NEVER accepts card numbers, CVV, PAN, or expiry fields (R24).
+export const createPaymentSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    memberId: z.string().uuid().nullable().optional(),
+    memberMembershipId: z.string().uuid().nullable().optional(),
+    purpose: z.enum(['membership', 'walk_in', 'freeze_fee', 'other']),
+    paymentMethod: z.enum(['cash', 'gcash', 'bank_transfer', 'other_manual']),
+    externalReference: z.string().trim().max(120).nullable().optional(),
+    amountCentavos: z.number().int().min(1).max(500_000_000),
+    currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    notes: z.string().trim().max(400).nullable().optional(),
+    confirmNow: z.boolean().default(false),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  })
+  .strict();
+
+export const createRefundSchema = z
+  .object({
+    amountCentavos: z.number().int().min(1).max(500_000_000),
+    reason: z.string().trim().min(5).max(400),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  })
+  .strict();
+
+export const createExpenseSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    category: z.string().trim().min(2).max(64),
+    description: z.string().trim().min(2).max(300),
+    amountCentavos: z.number().int().min(1).max(500_000_000),
+    currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    expenseDate: isoDateSchema,
+  })
+  .strict();
+
+export const createAdjustmentSchema = z
+  .object({
+    branchId: z.string().uuid(),
+    relatedEntityType: z.enum(['payment', 'refund', 'expense', 'cash_drawer']),
+    relatedEntityId: z.string().uuid().nullable().optional(),
+    deltaCentavos: z.number().int().refine((n) => n !== 0, 'Adjustment delta cannot be zero'),
+    reason: z.string().trim().min(5).max(400),
+  })
+  .strict();
+
+export const financeQuerySchema = z.object({
+  branchId: z.string().uuid().optional(),
+  fromDate: isoDateSchema.optional(),
+  toDate: isoDateSchema.optional(),
+  status: z.enum(['pending', 'confirmed', 'voided']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(200).optional(),
+});
+
+export const notificationQuerySchema = z.object({
+  branchId: z.string().uuid().optional(),
+  status: z
+    .enum(['queued', 'sending', 'sent', 'failed', 'retrying', 'suppressed', 'cancelled'])
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const runRemindersSchema = z
+  .object({
+    referenceDate: isoDateSchema.optional(),
+  })
+  .strict();
+
+export const dashboardQuerySchema = z.object({
+  branchId: z.string().uuid().optional(),
+});
+
+export const adminOrgStatusSchema = z
+  .object({
+    status: z.enum(['active', 'suspended', 'archived']),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const adminFeatureFlagsSchema = z
+  .object({
+    featureFlags: z.record(z.string().trim().min(1).max(64), z.boolean()),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const adminOrgQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  status: z.enum(['active', 'suspended', 'archived']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(200).optional(),
+});
+
+export const adminAuditQuerySchema = z.object({
+  organizationId: z.string().uuid().optional(),
+  action: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(200).optional(),
+});
+
+export const gymrankQuerySchema = z.object({
+  period: z.enum(['daily', 'weekly', 'monthly', 'yearly']).default('monthly'),
+  category: z.enum(['visits', 'unique_members', 'engagement']).default('visits'),
+});
+
+export const adminGymRankUpdateSchema = z
+  .object({
+    gymrankVerified: z.boolean().optional(),
+    gymrankDisqualified: z.boolean().optional(),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+  })
+  .strict()
+  .refine(
+    (v) => v.gymrankVerified !== undefined || v.gymrankDisqualified !== undefined,
+    'Provide gymrankVerified and/or gymrankDisqualified',
+  );
+
+export const kioskCheckInSchema = z
+  .object({
+    mode: z.enum(['new_walk_in', 'existing_member']),
+    fullName: z.string().trim().min(2).max(120).optional(),
+    phoneE164: phoneE164Schema.nullable().optional(),
+    gymId: z.string().trim().min(2).max(40).optional(),
+    selectionType: z.enum(['active_membership', 'walk_in_day', 'plan']),
+    planId: z.string().uuid().optional(),
+    paymentMethod: z.enum(['cash', 'gcash', 'bank_transfer', 'other_manual']).default('cash'),
+  })
+  .strict()
+  .refine(
+    (v) => (v.mode === 'new_walk_in' ? Boolean(v.fullName) : Boolean(v.gymId)),
+    { message: 'Full name is required for new walk-ins; Gym ID is required for returning members' },
+  )
+  .refine(
+    (v) => v.selectionType !== 'plan' || Boolean(v.planId),
+    { message: 'planId is required when selecting a membership plan' },
+  );
+
+export const kioskCheckOutSchema = z
+  .object({
+    gymId: z.string().trim().min(2).max(40),
+  })
+  .strict();

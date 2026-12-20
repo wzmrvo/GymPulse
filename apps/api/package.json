@@ -1,0 +1,36 @@
+{
+  "name": "@gympulse/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/entry-node.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "lint:boundaries": "tsx scripts/lint-boundaries.ts",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:bootstrap-role": "tsx src/db/bootstrap-role.ts",
+    "test:unit": "vitest run tests/unit",
+    "test:rls": "vitest run tests/rls",
+    "bench:crypto": "tsx scripts/bench-crypto.ts",
+    "ops:backup": "tsx scripts/backup-db.ts",
+    "ops:verify-restore": "tsx scripts/verify-restore.ts",
+    "admin:seed": "tsx scripts/seed-superadmin.ts"
+  },
+  "dependencies": {
+    "@gympulse/shared": "workspace:*",
+    "@hono/node-server": "^1.13.8",
+    "dotenv": "^16.4.7",
+    "hono": "^4.7.2",
+    "pg": "^8.13.3",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "@types/node": "^22.13.4",
+    "@types/pg": "^8.11.11",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

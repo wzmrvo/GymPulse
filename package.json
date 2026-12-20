@@ -1,0 +1,25 @@
+{
+  "name": "gympulse-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @gympulse/api dev",
+    "dev:web": "pnpm --filter @gympulse/web dev",
+    "build": "pnpm --filter @gympulse/shared build && pnpm --filter @gympulse/api build && pnpm --filter @gympulse/web build",
+    "typecheck": "pnpm --filter @gympulse/shared typecheck && pnpm --filter @gympulse/api typecheck && pnpm --filter @gympulse/web typecheck",
+    "lint:boundaries": "pnpm --filter @gympulse/api lint:boundaries",
+    "db:migrate": "pnpm --filter @gympulse/api db:migrate",
+    "db:bootstrap-role": "pnpm --filter @gympulse/api db:bootstrap-role",
+    "test": "pnpm test:unit && pnpm test:rls",
+    "test:unit": "pnpm --filter @gympulse/api test:unit",
+    "test:rls": "pnpm --filter @gympulse/api test:rls",
+    "bench:crypto": "pnpm --filter @gympulse/api bench:crypto",
+    "ops:backup": "pnpm --filter @gympulse/api ops:backup",
+    "ops:verify-restore": "pnpm --filter @gympulse/api ops:verify-restore",
+    "admin:seed": "pnpm --filter @gympulse/api admin:seed"
+  }
+}

@@ -1,0 +1,13 @@
+# Cloudflare Workers Free configuration — NO paid bindings, NO R2 bucket (D-042).
+name = "gympulse-api"
+main = "src/entry-worker.ts"
+compatibility_date = "2025-02-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+APP_ENV = "development"
+BRAND_NAME = "GYMPULSE"
+STORAGE_DRIVER = "local"
+SMS_DRIVER = "mock"
+COOKIE_SECURE = "true"
+SESSION_TTL_HOURS = "168"

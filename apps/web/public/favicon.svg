@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0B132B"/>
+  <!-- Outer Electric Cyan G ring -->
+  <path
+    d="M49.5 18.8 A23 23 0 1 0 54.6 32.5 H38.5"
+    stroke="#00D8FF"
+    stroke-width="4.4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- ECG Pulse waveform inside -->
+  <path
+    d="M14.5 32.5 H20 L25 18 L31.2 46 L36.6 25.5 L40.2 32.5 H48"
+    stroke="#00D8FF"
+    stroke-width="3.6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
