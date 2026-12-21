@@ -1,7 +1,11 @@
 import {
+  activateOrgSubscriptionSchema,
   assignOrgSubscriptionSchema,
+  calculateSubscriptionQuote,
   grantOrgAddonSchema,
   recordSubscriptionBillingSchema,
+  submitManualPaymentRequestSchema,
+  updateSubscriptionSelectionSchema,
   upsertSubscriptionAddonSchema,
   upsertSubscriptionDiscountSchema,
   upsertSubscriptionPlanSchema,
@@ -21,13 +25,33 @@ import {
   getOrgSubscriptionAndEntitlements,
   mapPlanRow,
   PLAN_SELECT_COLS,
+  recordSubscriptionHistory,
   type PlanRow,
 } from './subscriptions.service.js';
 
+export const publicPlansRoutes = new Hono<AppEnv>();
 export const subscriptionRoutes = new Hono<AppEnv>();
 export const adminSubscriptionsRoutes = new Hono<AppEnv>();
 
-// Tenant routes (/api/v1/subscription)
+// ============================================================================
+// Public Catalog (/api/v1/public/plans) — zero private tenant data
+// ============================================================================
+
+publicPlansRoutes.get('/', rateLimit('read', 180), async (c) => {
+  const db = c.get('db');
+  const catalog = await db.withPlatformTx(async (tx) => {
+    const res = await tx.query<{ payload: { plans: unknown[]; addons: unknown[] } }>(
+      `SELECT public_subscription_catalog_get() AS payload`,
+    );
+    return res.rows[0]?.payload ?? { plans: [], addons: [] };
+  });
+  return c.json({ data: catalog }, 200);
+});
+
+// ============================================================================
+// Tenant Routes (/api/v1/subscription)
+// ============================================================================
+
 subscriptionRoutes.use('*', requireAuth, rejectClientTenantOverride);
 
 subscriptionRoutes.get(
@@ -42,15 +66,234 @@ subscriptionRoutes.get(
     const data = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
       const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, true);
       const plansRes = await tx.query<PlanRow>(
-        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE status = 'active' ORDER BY name ASC`,
+        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE status = 'active' ORDER BY display_order ASC, name ASC`,
       );
+      const addonsRes = await tx.query<{
+        id: string;
+        code: string;
+        name: string;
+        description: string | null;
+        addon_type: SubscriptionAddonDto['addonType'];
+        unit_quantity: number;
+        monthly_price_centavos: string | null;
+        currency_code: string;
+        billing_frequency: SubscriptionAddonDto['billingFrequency'];
+        eligible_plan_codes_json: string[];
+        annual_discount_eligible: boolean;
+        is_proposed_default: boolean;
+        status: SubscriptionAddonDto['status'];
+      }>(`SELECT * FROM subscription_addons WHERE status = 'active' ORDER BY code ASC`);
+
+      const quote = calculateSubscriptionQuote({
+        monthlyBaseCentavos: sub.plan.monthlyPriceCentavos,
+        annualBaseCentavos: sub.plan.annualPriceCentavos,
+        includedBranches: sub.plan.includedBranches,
+        extraBranchMonthlyCentavos: sub.plan.additionalBranchPriceCentavos,
+        extraBranchAnnualCentavos: sub.plan.additionalBranchAnnualCentavos,
+        billingPeriod: sub.billingPeriod,
+        branchCount: sub.selectedBranchCount,
+        currencyCode: sub.plan.currencyCode,
+      });
+
       return {
         subscription: sub,
+        quote,
         availablePlans: plansRes.rows.map(mapPlanRow),
+        availableAddons: addonsRes.rows.map(
+          (r): SubscriptionAddonDto => ({
+            id: r.id,
+            code: r.code,
+            name: r.name,
+            description: r.description,
+            addonType: r.addon_type,
+            unitQuantity: r.unit_quantity,
+            monthlyPriceCentavos: r.monthly_price_centavos !== null ? Number(r.monthly_price_centavos) : null,
+            currencyCode: r.currency_code.trim(),
+            billingFrequency: r.billing_frequency,
+            eligiblePlanCodes: Array.isArray(r.eligible_plan_codes_json) ? r.eligible_plan_codes_json : [],
+            annualDiscountEligible: Boolean(r.annual_discount_eligible),
+            isProposedDefault: r.is_proposed_default,
+            status: r.status,
+          }),
+        ),
       };
     });
 
     return c.json({ data }, 200);
+  },
+);
+
+/**
+ * Allows an organization owner in `preview` or `pending_payment` state to switch
+ * selected plan, billing period, or branch count IN-PLACE (zero duplicate orgs/subs).
+ */
+subscriptionRoutes.patch(
+  '/selection',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 30),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const input = updateSubscriptionSelectionSchema.parse(await c.req.json());
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const updated = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const cur = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      if (cur.status !== 'preview' && cur.status !== 'pending_payment' && cur.status !== 'trialing') {
+        throw new AppError(
+          409,
+          'SELECTION_LOCKED',
+          'Active subscriptions change plans via an upgrade/change request so pricing snapshots remain audited.',
+        );
+      }
+      const planRes = await tx.query<PlanRow>(
+        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE code = $1 AND status = 'active' LIMIT 1`,
+        [input.planCode],
+      );
+      if (!planRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Selected subscription plan not found');
+      const nextPlan = mapPlanRow(planRes.rows[0]);
+
+      const quote = calculateSubscriptionQuote({
+        monthlyBaseCentavos: nextPlan.monthlyPriceCentavos,
+        annualBaseCentavos: nextPlan.annualPriceCentavos,
+        includedBranches: nextPlan.includedBranches,
+        extraBranchMonthlyCentavos: nextPlan.additionalBranchPriceCentavos,
+        extraBranchAnnualCentavos: nextPlan.additionalBranchAnnualCentavos,
+        billingPeriod: input.billingPeriod,
+        branchCount: input.selectedBranchCount,
+        currencyCode: nextPlan.currencyCode,
+      });
+
+      await tx.query(
+        `UPDATE organization_subscriptions
+            SET plan_id = $2,
+                billing_period = $3,
+                selected_branch_count = $4,
+                pricing_snapshot_json = $5::jsonb,
+                updated_at = now()
+          WHERE id = $1`,
+        [cur.id, nextPlan.id, input.billingPeriod, input.selectedBranchCount, JSON.stringify(quote)],
+      );
+
+      await recordSubscriptionHistory(tx, {
+        organizationId: orgId,
+        subscriptionId: cur.id,
+        eventType: 'selection_updated',
+        fromPlanCode: cur.plan.code,
+        toPlanCode: nextPlan.code,
+        fromStatus: cur.status,
+        toStatus: cur.status,
+        billingPeriod: input.billingPeriod,
+        branchCount: input.selectedBranchCount,
+        pricingSnapshot: quote,
+        reason: 'Owner updated selected plan before activation',
+        actorUserId: auth.userId,
+      });
+
+      await writeAuditEvent(tx, {
+        organizationId: orgId,
+        actorUserId: auth.userId,
+        actorRole: auth.role,
+        action: 'subscription.selection_updated',
+        entityType: 'organization_subscription',
+        entityId: cur.id,
+        afterJson: { planCode: nextPlan.code, billingPeriod: input.billingPeriod, branchCount: input.selectedBranchCount },
+        requestId,
+      });
+
+      return getOrgSubscriptionAndEntitlements(tx, orgId, true);
+    });
+
+    return c.json({ data: updated }, 200);
+  },
+);
+
+/**
+ * Transitions `preview` / `trialing` -> `pending_payment` with a pending billing record.
+ * Never auto-activates paid entitlements; Super Admin confirms manual receipt.
+ */
+subscriptionRoutes.post(
+  '/submit-payment-request',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 15),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const input = submitManualPaymentRequestSchema.parse(await c.req.json());
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const cur = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      const quote = calculateSubscriptionQuote({
+        monthlyBaseCentavos: cur.plan.monthlyPriceCentavos,
+        annualBaseCentavos: cur.plan.annualPriceCentavos,
+        includedBranches: cur.plan.includedBranches,
+        extraBranchMonthlyCentavos: cur.plan.additionalBranchPriceCentavos,
+        extraBranchAnnualCentavos: cur.plan.additionalBranchAnnualCentavos,
+        billingPeriod: cur.billingPeriod,
+        branchCount: cur.selectedBranchCount,
+        currencyCode: cur.plan.currencyCode,
+      });
+
+      await tx.query(
+        `UPDATE organization_subscriptions
+            SET status = 'pending_payment',
+                pricing_snapshot_json = $2::jsonb,
+                updated_at = now()
+          WHERE id = $1`,
+        [cur.id, JSON.stringify(quote)],
+      );
+
+      await tx.query(
+        `INSERT INTO subscription_billing_records (
+           organization_id, subscription_id, record_type, amount_centavos,
+           currency_code, status, provider_name, external_ref, notes, recorded_by
+         ) VALUES ($1, $2, 'invoice', $3, $4, 'pending', 'manual_placeholder', $5, $6, $7)`,
+        [
+          orgId,
+          cur.id,
+          quote.totalDueCentavos,
+          quote.currencyCode,
+          input.paymentReference,
+          input.notes ?? `Manual ${input.paymentMethod} payment submitted for review`,
+          auth.userId,
+        ],
+      );
+
+      await recordSubscriptionHistory(tx, {
+        organizationId: orgId,
+        subscriptionId: cur.id,
+        eventType: 'payment_submitted_pending',
+        fromPlanCode: cur.plan.code,
+        toPlanCode: cur.plan.code,
+        fromStatus: cur.status,
+        toStatus: 'pending_payment',
+        billingPeriod: cur.billingPeriod,
+        branchCount: cur.selectedBranchCount,
+        pricingSnapshot: quote,
+        reason: `Ref: ${input.paymentReference}`,
+        actorUserId: auth.userId,
+      });
+
+      await writeAuditEvent(tx, {
+        organizationId: orgId,
+        actorUserId: auth.userId,
+        actorRole: auth.role,
+        action: 'subscription.payment_request_submitted',
+        entityType: 'organization_subscription',
+        entityId: cur.id,
+        afterJson: { paymentReference: input.paymentReference, totalDueCentavos: quote.totalDueCentavos },
+        requestId,
+      });
+
+      return getOrgSubscriptionAndEntitlements(tx, orgId, true);
+    });
+
+    return c.json({ data: result }, 200);
   },
 );
 
@@ -103,7 +346,10 @@ subscriptionRoutes.post(
   },
 );
 
-// Super Admin routes (/api/v1/admin/subscriptions) — delegated RBAC enforced!
+// ============================================================================
+// Super Admin Routes (/api/v1/admin/subscriptions) — Full Authority
+// ============================================================================
+
 adminSubscriptionsRoutes.use('*', requireAuth);
 
 adminSubscriptionsRoutes.get(
@@ -115,7 +361,7 @@ adminSubscriptionsRoutes.get(
     const db = c.get('db');
     const plans = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
       const res = await tx.query<PlanRow>(
-        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans ORDER BY code ASC`,
+        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans ORDER BY is_primary_tier DESC, display_order ASC, code ASC`,
       );
       return res.rows.map(mapPlanRow);
     });
@@ -127,7 +373,7 @@ adminSubscriptionsRoutes.post(
   '/plans',
   requireAdminPermission('subscriptions.write'),
   requireCsrf,
-  rateLimit('auth', 30),
+  rateLimit('admin_write', 40),
   async (c) => {
     const auth = c.get('auth');
     const db = c.get('db');
@@ -138,23 +384,46 @@ adminSubscriptionsRoutes.post(
       const res = await tx.query<PlanRow>(
         `INSERT INTO subscription_plans (
            code, name, description, monthly_price_centavos, annual_price_centavos,
-           additional_branch_price_centavos, currency_code, max_branches, max_staff,
-           max_storage_mb, max_members, analytics_tier, support_level, grandfather_existing,
+           additional_branch_price_centavos, additional_branch_annual_centavos,
+           currency_code, included_branches, max_branches, max_staff, max_storage_mb,
+           max_members, analytics_tier, support_level, support_sla_label,
+           sms_monthly_allowance, max_custom_roles, max_active_promo_codes,
+           max_winback_automations, audit_log_retention_days,
+           badge_label, badge_color, badge_public_visible,
+           display_order, is_primary_tier, pricing_status, grandfather_existing,
            entitlements_json, trial_days, is_proposed_default, status, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, false, $17, now())
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+           $13, $14, $15, $16, $17, $18, $19, $20, $21,
+           $22, $23, $24, $25, $26, $27, $28, $29::jsonb, $30, false, $31, now()
+         )
          ON CONFLICT (code) DO UPDATE SET
            name = EXCLUDED.name,
            description = EXCLUDED.description,
            monthly_price_centavos = EXCLUDED.monthly_price_centavos,
            annual_price_centavos = EXCLUDED.annual_price_centavos,
            additional_branch_price_centavos = EXCLUDED.additional_branch_price_centavos,
+           additional_branch_annual_centavos = EXCLUDED.additional_branch_annual_centavos,
            currency_code = EXCLUDED.currency_code,
+           included_branches = EXCLUDED.included_branches,
            max_branches = EXCLUDED.max_branches,
            max_staff = EXCLUDED.max_staff,
            max_storage_mb = EXCLUDED.max_storage_mb,
            max_members = EXCLUDED.max_members,
            analytics_tier = EXCLUDED.analytics_tier,
            support_level = EXCLUDED.support_level,
+           support_sla_label = EXCLUDED.support_sla_label,
+           sms_monthly_allowance = EXCLUDED.sms_monthly_allowance,
+           max_custom_roles = EXCLUDED.max_custom_roles,
+           max_active_promo_codes = EXCLUDED.max_active_promo_codes,
+           max_winback_automations = EXCLUDED.max_winback_automations,
+           audit_log_retention_days = EXCLUDED.audit_log_retention_days,
+           badge_label = EXCLUDED.badge_label,
+           badge_color = EXCLUDED.badge_color,
+           badge_public_visible = EXCLUDED.badge_public_visible,
+           display_order = EXCLUDED.display_order,
+           is_primary_tier = EXCLUDED.is_primary_tier,
+           pricing_status = EXCLUDED.pricing_status,
            grandfather_existing = EXCLUDED.grandfather_existing,
            entitlements_json = EXCLUDED.entitlements_json,
            trial_days = EXCLUDED.trial_days,
@@ -169,13 +438,27 @@ adminSubscriptionsRoutes.post(
           input.monthlyPriceCentavos ?? null,
           input.annualPriceCentavos ?? null,
           input.additionalBranchPriceCentavos ?? null,
+          input.additionalBranchAnnualCentavos ?? null,
           input.currencyCode,
+          input.includedBranches,
           input.maxBranches ?? null,
           input.maxStaff ?? null,
           input.maxStorageMb ?? null,
           input.maxMembers ?? null,
           input.analyticsTier,
           input.supportLevel,
+          input.supportSlaLabel ?? null,
+          input.smsMonthlyAllowance ?? null,
+          input.maxCustomRoles ?? null,
+          input.maxActivePromoCodes ?? null,
+          input.maxWinbackAutomations ?? null,
+          input.auditLogRetentionDays ?? null,
+          input.badgeLabel ?? input.name,
+          input.badgeColor ?? '#0066FF',
+          input.badgePublicVisible,
+          input.displayOrder,
+          input.isPrimaryTier,
+          input.pricingStatus,
           input.grandfatherExisting,
           JSON.stringify(input.entitlements),
           input.trialDays,
@@ -195,10 +478,9 @@ adminSubscriptionsRoutes.post(
         afterJson: {
           code: dto.code,
           monthlyPriceCentavos: dto.monthlyPriceCentavos,
-          maxBranches: dto.maxBranches,
-          maxStaff: dto.maxStaff,
-          maxStorageMb: dto.maxStorageMb,
-          maxMembers: dto.maxMembers,
+          annualPriceCentavos: dto.annualPriceCentavos,
+          status: dto.status,
+          pricingStatus: dto.pricingStatus,
         },
         requestId,
       });
@@ -206,6 +488,43 @@ adminSubscriptionsRoutes.post(
     });
 
     return c.json({ data: saved }, 200);
+  },
+);
+
+adminSubscriptionsRoutes.patch(
+  '/plans/:id/status',
+  requireAdminPermission('subscriptions.write'),
+  requireCsrf,
+  rateLimit('admin_write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const id = c.req.param('id');
+    const body = z.object({ status: z.enum(['active', 'archived']), reason: z.string().trim().min(10).max(500) }).parse(await c.req.json());
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const dto = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const upd = await tx.query<PlanRow>(
+        `UPDATE subscription_plans SET status = $2, updated_at = now() WHERE id = $1 RETURNING ${PLAN_SELECT_COLS}`,
+        [id, body.status],
+      );
+      if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Subscription plan not found');
+      const mapped = mapPlanRow(upd.rows[0]);
+      await writeAuditEvent(tx, {
+        organizationId: null,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.subscription_plan_status_changed',
+        entityType: 'subscription_plan',
+        entityId: id,
+        reason: body.reason,
+        afterJson: { code: mapped.code, status: mapped.status },
+        requestId,
+      });
+      return mapped;
+    });
+    return c.json({ data: dto }, 200);
   },
 );
 
@@ -221,10 +540,14 @@ adminSubscriptionsRoutes.get(
         id: string;
         code: string;
         name: string;
+        description: string | null;
         addon_type: SubscriptionAddonDto['addonType'];
         unit_quantity: number;
         monthly_price_centavos: string | null;
         currency_code: string;
+        billing_frequency: SubscriptionAddonDto['billingFrequency'];
+        eligible_plan_codes_json: string[];
+        annual_discount_eligible: boolean;
         is_proposed_default: boolean;
         status: SubscriptionAddonDto['status'];
       }>(`SELECT * FROM subscription_addons ORDER BY code ASC`);
@@ -233,10 +556,14 @@ adminSubscriptionsRoutes.get(
           id: r.id,
           code: r.code,
           name: r.name,
+          description: r.description,
           addonType: r.addon_type,
           unitQuantity: r.unit_quantity,
           monthlyPriceCentavos: r.monthly_price_centavos !== null ? Number(r.monthly_price_centavos) : null,
           currencyCode: r.currency_code.trim(),
+          billingFrequency: r.billing_frequency,
+          eligiblePlanCodes: Array.isArray(r.eligible_plan_codes_json) ? r.eligible_plan_codes_json : [],
+          annualDiscountEligible: Boolean(r.annual_discount_eligible),
           isProposedDefault: r.is_proposed_default,
           status: r.status,
         }),
@@ -250,7 +577,7 @@ adminSubscriptionsRoutes.post(
   '/addons',
   requireAdminPermission('subscriptions.write'),
   requireCsrf,
-  rateLimit('auth', 30),
+  rateLimit('admin_write', 40),
   async (c) => {
     const auth = c.get('auth');
     const db = c.get('db');
@@ -262,22 +589,32 @@ adminSubscriptionsRoutes.post(
         id: string;
         code: string;
         name: string;
+        description: string | null;
         addon_type: SubscriptionAddonDto['addonType'];
         unit_quantity: number;
         monthly_price_centavos: string | null;
         currency_code: string;
+        billing_frequency: SubscriptionAddonDto['billingFrequency'];
+        eligible_plan_codes_json: string[];
+        annual_discount_eligible: boolean;
         is_proposed_default: boolean;
         status: SubscriptionAddonDto['status'];
       }>(
         `INSERT INTO subscription_addons (
-           code, name, addon_type, unit_quantity, monthly_price_centavos, currency_code, is_proposed_default, status, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, false, $7, now())
+           code, name, description, addon_type, unit_quantity, monthly_price_centavos,
+           currency_code, billing_frequency, eligible_plan_codes_json, annual_discount_eligible,
+           is_proposed_default, status, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, false, $11, now())
          ON CONFLICT (code) DO UPDATE SET
            name = EXCLUDED.name,
+           description = EXCLUDED.description,
            addon_type = EXCLUDED.addon_type,
            unit_quantity = EXCLUDED.unit_quantity,
            monthly_price_centavos = EXCLUDED.monthly_price_centavos,
            currency_code = EXCLUDED.currency_code,
+           billing_frequency = EXCLUDED.billing_frequency,
+           eligible_plan_codes_json = EXCLUDED.eligible_plan_codes_json,
+           annual_discount_eligible = EXCLUDED.annual_discount_eligible,
            is_proposed_default = false,
            status = EXCLUDED.status,
            updated_at = now()
@@ -285,10 +622,14 @@ adminSubscriptionsRoutes.post(
         [
           input.code,
           input.name,
+          input.description ?? null,
           input.addonType,
           input.unitQuantity,
           input.monthlyPriceCentavos ?? null,
           input.currencyCode,
+          input.billingFrequency,
+          JSON.stringify(input.eligiblePlanCodes),
+          input.annualDiscountEligible,
           input.status,
         ],
       );
@@ -302,17 +643,21 @@ adminSubscriptionsRoutes.post(
         entityType: 'subscription_addon',
         entityId: r.id,
         reason: input.reason,
-        afterJson: { code: r.code, addonType: r.addon_type, unitQuantity: r.unit_quantity },
+        afterJson: { code: r.code, addonType: r.addon_type, annualDiscountEligible: r.annual_discount_eligible },
         requestId,
       });
       return {
         id: r.id,
         code: r.code,
         name: r.name,
+        description: r.description,
         addonType: r.addon_type,
         unitQuantity: r.unit_quantity,
         monthlyPriceCentavos: r.monthly_price_centavos !== null ? Number(r.monthly_price_centavos) : null,
         currencyCode: r.currency_code.trim(),
+        billingFrequency: r.billing_frequency,
+        eligiblePlanCodes: Array.isArray(r.eligible_plan_codes_json) ? r.eligible_plan_codes_json : [],
+        annualDiscountEligible: Boolean(r.annual_discount_eligible),
         isProposedDefault: r.is_proposed_default,
         status: r.status,
       } satisfies SubscriptionAddonDto;
@@ -364,7 +709,7 @@ adminSubscriptionsRoutes.post(
   '/discounts',
   requireAdminPermission('subscriptions.write'),
   requireCsrf,
-  rateLimit('auth', 30),
+  rateLimit('admin_write', 40),
   async (c) => {
     const auth = c.get('auth');
     const db = c.get('db');
@@ -466,7 +811,7 @@ adminSubscriptionsRoutes.put(
   '/organizations/:orgId',
   requireAdminPermission('subscriptions.write'),
   requireCsrf,
-  rateLimit('auth', 30),
+  rateLimit('admin_write', 40),
   async (c) => {
     const auth = c.get('auth');
     const orgId = c.req.param('orgId');
@@ -478,13 +823,15 @@ adminSubscriptionsRoutes.put(
     const requestId = c.get('requestId');
 
     const updated = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const prev = await getOrgSubscriptionAndEntitlements(tx, orgId, false).catch(() => null);
       const orgCheck = await tx.query('SELECT id FROM organizations WHERE id = $1 LIMIT 1', [orgId]);
       if (!orgCheck.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Organization not found');
 
-      const planCheck = await tx.query('SELECT id FROM subscription_plans WHERE id = $1 LIMIT 1', [
+      const planRes = await tx.query<PlanRow>(`SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE id = $1 LIMIT 1`, [
         input.planId,
       ]);
-      if (!planCheck.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Subscription plan not found');
+      if (!planRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Subscription plan not found');
+      const nextPlan = mapPlanRow(planRes.rows[0]);
 
       const now = new Date();
       const periodEnd = input.periodDays
@@ -496,14 +843,15 @@ adminSubscriptionsRoutes.put(
 
       await tx.query(
         `INSERT INTO organization_subscriptions (
-           organization_id, plan_id, status, billing_period, auto_renew,
+           organization_id, plan_id, status, billing_period, selected_branch_count, auto_renew,
            current_period_start, current_period_end, grace_ends_at,
            override_quotas_json, override_entitlements_json, updated_by, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, now(), $6, $7, $8::jsonb, $9::jsonb, $10, now())
+         ) VALUES ($1, $2, $3, $4, $11, $5, now(), $6, $7, $8::jsonb, $9::jsonb, $10, now())
          ON CONFLICT (organization_id) DO UPDATE SET
            plan_id = EXCLUDED.plan_id,
            status = EXCLUDED.status,
            billing_period = EXCLUDED.billing_period,
+           selected_branch_count = EXCLUDED.selected_branch_count,
            auto_renew = EXCLUDED.auto_renew,
            current_period_end = COALESCE(EXCLUDED.current_period_end, organization_subscriptions.current_period_end),
            grace_ends_at = COALESCE(EXCLUDED.grace_ends_at, organization_subscriptions.grace_ends_at),
@@ -522,8 +870,24 @@ adminSubscriptionsRoutes.put(
           JSON.stringify(input.overrideQuotas ?? {}),
           JSON.stringify(input.overrideEntitlements ?? {}),
           auth.userId,
+          input.selectedBranchCount ?? prev?.selectedBranchCount ?? 1,
         ],
       );
+
+      const next = await getOrgSubscriptionAndEntitlements(tx, orgId, true);
+      await recordSubscriptionHistory(tx, {
+        organizationId: orgId,
+        subscriptionId: next.id,
+        eventType: 'admin_updated',
+        fromPlanCode: prev?.plan.code ?? null,
+        toPlanCode: nextPlan.code,
+        fromStatus: prev?.status ?? null,
+        toStatus: input.status,
+        billingPeriod: input.billingPeriod,
+        branchCount: next.selectedBranchCount,
+        reason: input.reason,
+        actorUserId: auth.userId,
+      });
 
       await writeAuditEvent(tx, {
         organizationId: orgId,
@@ -535,7 +899,7 @@ adminSubscriptionsRoutes.put(
         entityId: orgId,
         reason: input.reason,
         afterJson: {
-          planId: input.planId,
+          planCode: nextPlan.code,
           status: input.status,
           overrideQuotas: input.overrideQuotas ?? {},
           overrideEntitlements: input.overrideEntitlements ?? {},
@@ -543,10 +907,135 @@ adminSubscriptionsRoutes.put(
         requestId,
       });
 
-      return getOrgSubscriptionAndEntitlements(tx, orgId, true);
+      return next;
     });
 
     return c.json({ data: updated }, 200);
+  },
+);
+
+/**
+ * Super Admin manual payment confirmation & subscription activation.
+ * Locks the pricing snapshot and sets 12-month price lock for annual terms.
+ */
+adminSubscriptionsRoutes.post(
+  '/organizations/:orgId/activate',
+  requireAdminPermission('subscriptions.write'),
+  requireCsrf,
+  rateLimit('admin_write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = c.req.param('orgId');
+    if (!/^[0-9a-fA-F-]{36}$/.test(orgId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid organization ID');
+    }
+    const input = activateOrgSubscriptionSchema.parse(await c.req.json());
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const activated = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const prev = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      const billingPeriod = input.billingPeriod ?? prev.billingPeriod;
+      const branchCount = input.selectedBranchCount ?? prev.selectedBranchCount;
+
+      const quote = calculateSubscriptionQuote({
+        monthlyBaseCentavos: prev.plan.monthlyPriceCentavos,
+        annualBaseCentavos: prev.plan.annualPriceCentavos,
+        includedBranches: prev.plan.includedBranches,
+        extraBranchMonthlyCentavos: prev.plan.additionalBranchPriceCentavos,
+        extraBranchAnnualCentavos: prev.plan.additionalBranchAnnualCentavos,
+        billingPeriod,
+        branchCount,
+        currencyCode: prev.plan.currencyCode,
+      });
+
+      const now = new Date();
+      const termDays = billingPeriod === 'annual' ? 365 : 30;
+      const periodEnd = new Date(now.getTime() + termDays * 86_400_000);
+      const priceLockedUntil = billingPeriod === 'annual' ? periodEnd : null;
+      const snapshot = {
+        ...quote,
+        planCode: prev.plan.code,
+        planName: prev.plan.name,
+        confirmedAmountCentavos: input.amountCentavos,
+        paymentReference: input.paymentReference,
+        activatedAt: now.toISOString(),
+      };
+
+      await tx.query(
+        `UPDATE organization_subscriptions
+            SET status = 'active',
+                billing_period = $2,
+                selected_branch_count = $3,
+                pricing_snapshot_json = $4::jsonb,
+                current_period_start = $5,
+                current_period_end = $6,
+                price_locked_until = $7,
+                activated_at = $5,
+                activated_by = $8,
+                updated_by = $8,
+                updated_at = now()
+          WHERE id = $1`,
+        [
+          prev.id,
+          billingPeriod,
+          branchCount,
+          JSON.stringify(snapshot),
+          now,
+          periodEnd,
+          priceLockedUntil,
+          auth.userId,
+        ],
+      );
+
+      await tx.query(
+        `INSERT INTO subscription_billing_records (
+           organization_id, subscription_id, record_type, amount_centavos,
+           currency_code, status, provider_name, external_ref, notes, recorded_by
+         ) VALUES ($1, $2, 'payment', $3, $4, 'paid', 'manual_placeholder', $5, $6, $7)`,
+        [
+          orgId,
+          prev.id,
+          input.amountCentavos,
+          prev.plan.currencyCode,
+          input.paymentReference,
+          `Manual payment confirmed by Super Admin: ${input.reason}`,
+          auth.userId,
+        ],
+      );
+
+      await recordSubscriptionHistory(tx, {
+        organizationId: orgId,
+        subscriptionId: prev.id,
+        eventType: 'activated',
+        fromPlanCode: prev.plan.code,
+        toPlanCode: prev.plan.code,
+        fromStatus: prev.status,
+        toStatus: 'active',
+        billingPeriod,
+        branchCount,
+        pricingSnapshot: snapshot,
+        reason: input.reason,
+        actorUserId: auth.userId,
+      });
+
+      await writeAuditEvent(tx, {
+        organizationId: orgId,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.subscription_activated',
+        entityType: 'organization_subscription',
+        entityId: prev.id,
+        reason: input.reason,
+        afterJson: snapshot,
+        requestId,
+      });
+
+      return getOrgSubscriptionAndEntitlements(tx, orgId, true);
+    });
+
+    return c.json({ data: activated }, 200);
   },
 );
 
@@ -554,7 +1043,7 @@ adminSubscriptionsRoutes.post(
   '/organizations/:orgId/addons',
   requireAdminPermission('subscriptions.write'),
   requireCsrf,
-  rateLimit('auth', 30),
+  rateLimit('admin_write', 40),
   async (c) => {
     const auth = c.get('auth');
     const orgId = c.req.param('orgId');
@@ -595,7 +1084,7 @@ adminSubscriptionsRoutes.post(
   '/organizations/:orgId/billing',
   requireAdminPermission('subscriptions.write'),
   requireCsrf,
-  rateLimit('auth', 30),
+  rateLimit('admin_write', 40),
   async (c) => {
     const auth = c.get('auth');
     const orgId = c.req.param('orgId');

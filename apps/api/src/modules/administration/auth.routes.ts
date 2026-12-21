@@ -15,6 +15,7 @@ import { requireAuth, SESSION_COOKIE_NAME } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit } from '../../middleware/rbac.js';
 import { writeAuditEvent } from './audit.service.js';
+import { getOrgSubscriptionAndEntitlements, recordSubscriptionHistory } from '../subscriptions/index.js';
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -53,6 +54,20 @@ authRoutes.post('/register-gym', rateLimit('auth', 10), async (c) => {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists');
     }
 
+    if (input.registrationKey) {
+      const idemCheck = await tx.query<{ organization_id: string }>(
+        `SELECT organization_id FROM organization_subscriptions WHERE idempotency_key = $1 LIMIT 1`,
+        [input.registrationKey],
+      );
+      if (idemCheck.rows[0]) {
+        throw new AppError(
+          409,
+          'DUPLICATE_REGISTRATION',
+          'This registration session was already submitted. Please sign in to view your workspace.',
+        );
+      }
+    }
+
     await tx.query(
       `INSERT INTO users (id, email, password_hash, full_name)
        VALUES ($1, $2, $3, $4)`,
@@ -86,6 +101,50 @@ authRoutes.post('/register-gym', rateLimit('auth', 10), async (c) => {
        VALUES ($1, $2, 'owner', true)`,
       [newOrgId, newUserId],
     );
+
+    if (input.planCode) {
+      const planRes = await tx.query<{ id: string; code: string }>(
+        `SELECT id, code FROM subscription_plans WHERE code = $1 AND status = 'active' LIMIT 1`,
+        [input.planCode],
+      );
+      if (planRes.rows[0]) {
+        const subStatus = input.startInPreview ? 'preview' : 'pending_payment';
+        const subIns = await tx.query<{ id: string }>(
+          `INSERT INTO organization_subscriptions (
+             organization_id, plan_id, status, billing_period, selected_branch_count,
+             current_period_start, auto_renew, idempotency_key
+           ) VALUES ($1, $2, $3, $4, $5, now(), false, $6)
+           RETURNING id`,
+          [
+            newOrgId,
+            planRes.rows[0].id,
+            subStatus,
+            input.billingPeriod ?? 'monthly',
+            input.selectedBranchCount ?? 1,
+            input.registrationKey ?? null,
+          ],
+        );
+        await recordSubscriptionHistory(tx, {
+          organizationId: newOrgId,
+          subscriptionId: subIns.rows[0]!.id,
+          eventType: 'provisioned_at_registration',
+          toPlanCode: planRes.rows[0].code,
+          toStatus: subStatus,
+          billingPeriod: input.billingPeriod ?? 'monthly',
+          branchCount: input.selectedBranchCount ?? 1,
+          reason: input.startInPreview
+            ? 'Provisioned in preview mode during registration'
+            : 'Provisioned pending manual payment during registration',
+          actorUserId: newUserId,
+        });
+      }
+    } else if (input.registrationKey) {
+      const def = await getOrgSubscriptionAndEntitlements(tx, newOrgId, false);
+      await tx.query(
+        `UPDATE organization_subscriptions SET idempotency_key = $2 WHERE id = $1`,
+        [def.id, input.registrationKey],
+      );
+    }
 
     await tx.query(
       `INSERT INTO sessions (user_id, organization_id, token_hash, csrf_token_hash, ip_address, user_agent, expires_at)

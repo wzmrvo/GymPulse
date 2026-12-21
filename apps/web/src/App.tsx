@@ -31,6 +31,7 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { OrganizationPage } from './pages/OrganizationPage';
 import { PublicGymDirectoryPage } from './pages/PublicGymDirectoryPage';
 import { PublicGymProfilePage } from './pages/PublicGymProfilePage';
+import { PublicPricingPreviewPage } from './pages/PublicPricingPreviewPage';
 import { RegisterGymPage } from './pages/RegisterGymPage';
 import { RelationshipsPage } from './pages/RelationshipsPage';
 import { StaffPage } from './pages/StaffPage';
@@ -106,6 +107,7 @@ export function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterGymPage />} />
+          <Route path="/pricing" element={<PublicPricingPreviewPage />} />
           <Route path="/kiosk/:token" element={<KioskCheckInPage />} />
           <Route path="/gyms" element={<PublicGymDirectoryPage />} />
           <Route path="/gyms/:slug" element={<PublicGymProfilePage />} />

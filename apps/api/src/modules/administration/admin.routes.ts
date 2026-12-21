@@ -68,6 +68,7 @@ const TENANT_TABLES = [
   'gymrank_disputes',
   'organization_brand_affiliations',
   'verification_applications',
+  'subscription_history',
 ] as const;
 
 function extractIpAddress(headerValue: string | undefined): string | null {

@@ -155,7 +155,23 @@ async function main() {
         $$;
       `);
     }
-    console.log('Applied least-privilege grants (M1–M7).');
+    const m8Path = path.join(__dirname, 'migrations', '0011_subscriptions_three_tier_provisioning.sql');
+    const m8Exists = await fs.access(m8Path).then(() => true, () => false);
+    if (m8Exists) {
+      await client.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'subscription_history') THEN
+            GRANT SELECT, INSERT ON subscription_history TO gympulse_app;
+          END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'public_subscription_catalog_get') THEN
+            GRANT EXECUTE ON FUNCTION public_subscription_catalog_get() TO gympulse_app;
+          END IF;
+        END
+        $$;
+      `);
+    }
+    console.log('Applied least-privilege grants (M1–M8).');
   } finally {
     client.release();
     await pool.end();

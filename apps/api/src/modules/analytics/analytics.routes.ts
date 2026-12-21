@@ -22,7 +22,7 @@ import { getTodayAttendanceMetrics } from '../attendance/index.js';
 import { calculateFinanceSummary, getTodayFinanceMetrics } from '../finance/index.js';
 import { getMemberCountsForDashboard } from '../members/index.js';
 import { getMembershipStatsForDashboard } from '../memberships/index.js';
-import { assertFeatureEntitlement } from '../subscriptions/index.js';
+import { getOrgSubscriptionAndEntitlements } from '../subscriptions/index.js';
 
 export const dashboardRoutes = new Hono<AppEnv>();
 export const analyticsRoutes = new Hono<AppEnv>();
@@ -126,7 +126,20 @@ analyticsRoutes.get('/overview', requireRoles('owner', 'branch_manager'), rateLi
   const { fromDate, days } = periodStartDate(toDate, query.period);
 
   const analytics = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
-    await assertFeatureEntitlement(tx, orgId, 'advanced_analytics');
+    const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+    if (sub.overrideEntitlements.advanced_analytics === false) {
+      throw new AppError(
+        403,
+        'FEATURE_NOT_ENTITLED',
+        `Feature "advanced_analytics" is not enabled on your organization's ${sub.plan.name} plan.`,
+      );
+    }
+    const insightsLevel: 'solo_value' | 'basic' | 'advanced' =
+      sub.effectiveEntitlements.advanced_analytics === true || sub.plan.analyticsTier === 'enterprise'
+        ? 'advanced'
+        : sub.effectiveEntitlements.basic_insights === true
+          ? 'basic'
+          : 'solo_value';
     const allowedBranches = query.branchId
       ? [query.branchId]
       : requestedBranchIds.length > 0
@@ -401,6 +414,23 @@ analyticsRoutes.get('/overview', requireRoles('owner', 'branch_manager'), rateLi
       });
     }
 
+    const vrRes = await tx.query<{ cnt: string; rev: string }>(
+      `SELECT count(DISTINCT mm.id)::text AS cnt,
+              COALESCE(sum(mp.amount_centavos), 0)::text AS rev
+         FROM member_memberships mm
+         LEFT JOIN member_payments mp
+           ON mp.organization_id = mm.organization_id
+          AND mp.member_membership_id = mm.id
+          AND mp.status = 'confirmed'
+        WHERE mm.organization_id = $1
+          AND mm.start_date >= date_trunc('month', $2::date)::date`,
+      [orgId, toDate],
+    );
+    const valueReport = {
+      renewalsRecoveredThisMonth: Number(vrRes.rows[0]?.cnt ?? '0'),
+      recoveredRevenueCentavos: Number(vrRes.rows[0]?.rev ?? '0'),
+    };
+
     const out: BusinessAnalyticsDto = {
       period: query.period,
       fromDate,
@@ -445,6 +475,8 @@ analyticsRoutes.get('/overview', requireRoles('owner', 'branch_manager'), rateLi
         totalAssigned: Number(r.total_assigned),
       })),
       alerts,
+      insightsLevel,
+      valueReport,
     };
     return out;
   });
@@ -470,7 +502,10 @@ analyticsRoutes.get('/export', requireRoles('owner', 'branch_manager'), rateLimi
   const { fromDate } = periodStartDate(toDate, query.period);
 
   const csv = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
-    await assertFeatureEntitlement(tx, orgId, 'advanced_analytics');
+    const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+    if (sub.overrideEntitlements.csv_export === false) {
+      throw new AppError(403, 'FEATURE_NOT_ENTITLED', 'CSV export is disabled by your organization policy.');
+    }
     const brRes = await tx.query<{ id: string; name: string }>(
       auth.allBranches
         ? `SELECT id, name FROM branches WHERE organization_id = $1 ORDER BY is_main DESC, name ASC`

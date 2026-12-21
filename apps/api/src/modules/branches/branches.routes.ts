@@ -17,7 +17,7 @@ import { requireCsrf } from '../../middleware/csrf.js';
 import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
 import { writeAuditEvent } from '../administration/index.js';
-import { assertBranchQuota } from '../subscriptions/index.js';
+import { assertBranchQuota, assertFeatureEntitlement } from '../subscriptions/index.js';
 
 export const branchesRoutes = new Hono<AppEnv>();
 export const branchRequestsRoutes = new Hono<AppEnv>();
@@ -297,6 +297,7 @@ branchesRoutes.post('/:id/transfer-members', requireRoles('owner'), requireCsrf,
   const requestId = c.get('requestId');
 
   const transferredCount = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'branch_member_transfers');
     const checkRes = await tx.query<{ id: string }>(
       `SELECT id FROM branches WHERE organization_id = $1 AND id = ANY($2::uuid[])`,
       [orgId, [sourceBranchId, input.targetBranchId]],

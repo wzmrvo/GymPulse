@@ -35,7 +35,11 @@ import {
   relationshipsRoutes,
   verificationRoutes,
 } from './modules/organizations/index.js';
-import { adminSubscriptionsRoutes, subscriptionRoutes } from './modules/subscriptions/index.js';
+import {
+  adminSubscriptionsRoutes,
+  publicPlansRoutes,
+  subscriptionRoutes,
+} from './modules/subscriptions/index.js';
 import { MockEmailProvider, type EmailProvider } from './providers/email.js';
 import { InProcessJobRunner, type BackgroundJobRunner } from './providers/job-runner.js';
 import { MockPaymentGatewayProvider, type PaymentGatewayProvider } from './providers/payment-gateway.js';
@@ -169,6 +173,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
 
   // M7 Unified Brands, Public Gym Profiles & Verification
   v1.route('/public/gyms', publicGymsRoutes);
+  v1.route('/public/plans', publicPlansRoutes);
   v1.route('/verification', verificationRoutes);
   v1.route('/admin', adminBrandsVerificationRoutes);
 

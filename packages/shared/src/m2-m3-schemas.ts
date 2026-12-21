@@ -424,13 +424,27 @@ export const upsertSubscriptionPlanSchema = z
     monthlyPriceCentavos: z.number().int().min(0).max(500_000_000).nullable().optional(),
     annualPriceCentavos: z.number().int().min(0).max(5_000_000_000).nullable().optional(),
     additionalBranchPriceCentavos: z.number().int().min(0).max(500_000_000).nullable().optional(),
+    additionalBranchAnnualCentavos: z.number().int().min(0).max(5_000_000_000).nullable().optional(),
     currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    includedBranches: z.number().int().min(1).max(1000).default(1),
     maxBranches: z.number().int().min(1).max(10_000).nullable().optional(),
     maxStaff: z.number().int().min(1).max(100_000).nullable().optional(),
     maxStorageMb: z.number().int().min(10).max(10_000_000).nullable().optional(),
     maxMembers: z.number().int().min(1).max(10_000_000).nullable().optional(),
     analyticsTier: z.enum(['basic', 'standard', 'advanced', 'enterprise']).default('standard'),
     supportLevel: z.enum(['community', 'standard', 'priority', 'dedicated']).default('standard'),
+    supportSlaLabel: z.string().trim().max(120).nullable().optional(),
+    smsMonthlyAllowance: z.number().int().min(0).max(1_000_000).nullable().optional(),
+    maxCustomRoles: z.number().int().min(0).max(1000).nullable().optional(),
+    maxActivePromoCodes: z.number().int().min(0).max(1000).nullable().optional(),
+    maxWinbackAutomations: z.number().int().min(0).max(1000).nullable().optional(),
+    auditLogRetentionDays: z.number().int().min(0).max(3650).nullable().optional(),
+    badgeLabel: z.string().trim().max(60).nullable().optional(),
+    badgeColor: z.string().trim().max(32).nullable().optional(),
+    badgePublicVisible: z.boolean().default(false),
+    displayOrder: z.number().int().min(1).max(1000).default(10),
+    isPrimaryTier: z.boolean().default(false),
+    pricingStatus: z.enum(['provisional', 'approved']).default('provisional'),
     grandfatherExisting: z.boolean().default(true),
     entitlements: z.record(z.string().trim().min(1).max(64), z.boolean()).default({}),
     trialDays: z.number().int().min(0).max(365).default(30),
@@ -442,8 +456,19 @@ export const upsertSubscriptionPlanSchema = z
 export const assignOrgSubscriptionSchema = z
   .object({
     planId: z.string().uuid(),
-    status: z.enum(['trialing', 'active', 'grace', 'past_due', 'expired', 'cancelled']),
+    status: z.enum([
+      'preview',
+      'pending_payment',
+      'trialing',
+      'active',
+      'grace',
+      'past_due',
+      'suspended',
+      'expired',
+      'cancelled',
+    ]),
     billingPeriod: z.enum(['monthly', 'annual']).default('monthly'),
+    selectedBranchCount: z.number().int().min(1).max(1000).optional(),
     autoRenew: z.boolean().default(false),
     periodDays: z.number().int().min(1).max(3650).optional(),
     graceDays: z.number().int().min(0).max(90).optional(),
@@ -454,6 +479,32 @@ export const assignOrgSubscriptionSchema = z
       )
       .optional(),
     overrideEntitlements: z.record(z.string().trim().min(1).max(64), z.boolean()).optional(),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const updateSubscriptionSelectionSchema = z
+  .object({
+    planCode: z.string().trim().min(2).max(32),
+    billingPeriod: z.enum(['monthly', 'annual']).default('monthly'),
+    selectedBranchCount: z.number().int().min(1).max(1000).default(1),
+  })
+  .strict();
+
+export const submitManualPaymentRequestSchema = z
+  .object({
+    paymentReference: z.string().trim().min(2).max(120),
+    paymentMethod: z.string().trim().min(2).max(60).default('bank_transfer'),
+    notes: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const activateOrgSubscriptionSchema = z
+  .object({
+    paymentReference: z.string().trim().min(2).max(120),
+    amountCentavos: z.number().int().min(0).max(5_000_000_000),
+    billingPeriod: z.enum(['monthly', 'annual']).optional(),
+    selectedBranchCount: z.number().int().min(1).max(1000).optional(),
     reason: z.string().trim().min(10).max(500),
   })
   .strict();
@@ -547,10 +598,14 @@ export const upsertSubscriptionAddonSchema = z
   .object({
     code: z.string().trim().min(2).max(40).regex(/^[a-z0-9_-]+$/),
     name: z.string().trim().min(2).max(80),
-    addonType: z.enum(['extra_branch', 'extra_storage_mb', 'extra_staff', 'integration', 'support']),
+    description: z.string().trim().max(400).nullable().optional(),
+    addonType: z.enum(['extra_branch', 'extra_storage_mb', 'extra_staff', 'sms_credits', 'integration', 'support']),
     unitQuantity: z.number().int().min(1).max(100_000).default(1),
     monthlyPriceCentavos: z.number().int().min(0).max(500_000_000).nullable().optional(),
     currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    billingFrequency: z.enum(['monthly', 'one_time', 'usage']).default('monthly'),
+    eligiblePlanCodes: z.array(z.string().trim().min(2).max(32)).default(['solo_gym', 'multi_branch', 'enterprise']),
+    annualDiscountEligible: z.boolean().default(false),
     status: z.enum(['active', 'archived']).default('active'),
     reason: z.string().trim().min(10).max(500),
   })

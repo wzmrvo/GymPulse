@@ -53,6 +53,11 @@ export const registerGymSchema = z
     mainBranchCode: branchCodeSchema.default('MAIN'),
     timezone: timezoneSchema.default('Asia/Manila'),
     currencyCode: currencyCodeSchema.default('PHP'),
+    planCode: z.string().trim().min(2).max(32).optional(),
+    billingPeriod: z.enum(['monthly', 'annual']).optional(),
+    selectedBranchCount: z.number().int().min(1).max(1000).optional(),
+    startInPreview: z.boolean().optional(),
+    registrationKey: z.string().trim().min(8).max(120).optional(),
   })
   .strict();
 

@@ -4,6 +4,10 @@ import path from 'node:path';
 import {
   adminInspectSchema,
   branchManagerUpdateBranchSchema,
+  calculateAnnualBilling,
+  calculateMidCycleAnnualBranchCharge,
+  calculateMonthlyToAnnualCredit,
+  calculateSubscriptionQuote,
   canAccessBranch,
   canPerform,
   computeFinanceSummary,
@@ -307,5 +311,102 @@ describe('M2/M3 Domain Math & Privacy Guards', () => {
     expect(msg).toContain('2026-07-01');
     expect(msg).not.toMatch(/IH-|GYM-|PHP|₱|\d{1,3},\d{3}/i);
     expect(maskPhone('+639171234567')).not.toContain('917123');
+  });
+});
+
+describe('M8 Subscription Billing Math & Quotes', () => {
+  it('computes 10-month annual billing with exact 2-month savings for Solo, Multi-Branch, and Enterprise', () => {
+    const solo = calculateAnnualBilling(129_000);
+    expect(solo.annualTotalCentavos).toBe(1_290_000);
+    expect(solo.savingsCentavos).toBe(258_000);
+    expect(solo.effectiveMonthlyCentavos).toBe(107_500);
+    expect(solo.monthsCharged).toBe(10);
+    expect(solo.monthsProvided).toBe(12);
+
+    const multi = calculateAnnualBilling(249_000);
+    expect(multi.annualTotalCentavos).toBe(2_490_000);
+    expect(multi.savingsCentavos).toBe(498_000);
+
+    const ent = calculateAnnualBilling(799_000);
+    expect(ent.annualTotalCentavos).toBe(7_990_000);
+    expect(ent.savingsCentavos).toBe(1_598_000);
+  });
+
+  it('computes dynamic quote including extra branches on monthly and annual terms', () => {
+    const multiMonthly3 = calculateSubscriptionQuote({
+      monthlyBaseCentavos: 249_000,
+      annualBaseCentavos: 2_490_000,
+      includedBranches: 1,
+      extraBranchMonthlyCentavos: 49_500,
+      extraBranchAnnualCentavos: 495_000,
+      billingPeriod: 'monthly',
+      branchCount: 3,
+      currencyCode: 'PHP',
+    });
+    expect(multiMonthly3.extraBranchCount).toBe(2);
+    expect(multiMonthly3.extraBranchesChargeCentavos).toBe(99_000);
+    expect(multiMonthly3.totalDueCentavos).toBe(348_000); // ₱3,480/mo
+
+    const multiAnnual3 = calculateSubscriptionQuote({
+      monthlyBaseCentavos: 249_000,
+      annualBaseCentavos: 2_490_000,
+      includedBranches: 1,
+      extraBranchMonthlyCentavos: 49_500,
+      extraBranchAnnualCentavos: 495_000,
+      billingPeriod: 'annual',
+      branchCount: 3,
+      currencyCode: 'PHP',
+    });
+    expect(multiAnnual3.totalDueCentavos).toBe(3_480_000); // ₱34,800/yr
+    expect(multiAnnual3.annualSavingsCentavos).toBe(696_000); // 2 months saved
+  });
+
+  it('excludes non-discountable add-ons (SMS packs) from annual discount savings', () => {
+    const quote = calculateSubscriptionQuote({
+      monthlyBaseCentavos: 129_000,
+      annualBaseCentavos: 1_290_000,
+      includedBranches: 1,
+      extraBranchMonthlyCentavos: null,
+      extraBranchAnnualCentavos: null,
+      billingPeriod: 'annual',
+      branchCount: 1,
+      currencyCode: 'PHP',
+      addons: [
+        {
+          code: 'sms_pack_500',
+          name: '500 SMS Pack',
+          unitPriceCentavos: 50_000,
+          quantity: 1,
+          annualDiscountEligible: false,
+        },
+      ],
+    });
+    expect(quote.addonsChargeCentavos).toBe(600_000); // 12 * 50,000 (no 10-month discount)
+    expect(quote.totalDueCentavos).toBe(1_890_000);
+    expect(quote.annualSavingsCentavos).toBe(258_000); // base plan savings only
+  });
+
+  it('computes monthly-to-annual credit and mid-cycle annual branch proration', () => {
+    expect(
+      calculateMonthlyToAnnualCredit({
+        monthlyRateCentavos: 129_000,
+        daysRemainingInMonth: 15,
+        daysInMonth: 30,
+      }),
+    ).toBe(64_500);
+    expect(
+      calculateMonthlyToAnnualCredit({
+        monthlyRateCentavos: 129_000,
+        daysRemainingInMonth: 0,
+        daysInMonth: 30,
+      }),
+    ).toBe(0);
+    expect(
+      calculateMidCycleAnnualBranchCharge({
+        extraBranchAnnualCentavos: 495_000,
+        daysRemainingInYear: 182,
+        daysInYear: 365,
+      }),
+    ).toBe(Math.round((495_000 * 182) / 365));
   });
 });

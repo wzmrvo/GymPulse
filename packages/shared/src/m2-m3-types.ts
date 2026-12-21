@@ -560,6 +560,11 @@ export interface BusinessAnalyticsDto {
     totalAssigned: number;
   }>;
   alerts: OperationalAlertDto[];
+  insightsLevel?: 'solo_value' | 'basic' | 'advanced';
+  valueReport?: {
+    renewalsRecoveredThisMonth: number;
+    recoveredRevenueCentavos: number;
+  };
 }
 
 export interface FinancePeriodReportDto {
@@ -582,10 +587,13 @@ export interface FinancePeriodReportDto {
 }
 
 export type SubscriptionStatus =
+  | 'preview'
+  | 'pending_payment'
   | 'trialing'
   | 'active'
   | 'grace'
   | 'past_due'
+  | 'suspended'
   | 'expired'
   | 'cancelled';
 
@@ -597,13 +605,27 @@ export interface SubscriptionPlanDto {
   monthlyPriceCentavos: number | null;
   annualPriceCentavos: number | null;
   currencyCode: string;
+  includedBranches: number;
   maxBranches: number | null;
   maxStaff: number | null;
   maxStorageMb: number | null;
   maxMembers: number | null;
   additionalBranchPriceCentavos: number | null;
+  additionalBranchAnnualCentavos: number | null;
   analyticsTier: string;
   supportLevel: string;
+  supportSlaLabel: string | null;
+  smsMonthlyAllowance: number | null;
+  maxCustomRoles: number | null;
+  maxActivePromoCodes: number | null;
+  maxWinbackAutomations: number | null;
+  auditLogRetentionDays: number | null;
+  badgeLabel: string | null;
+  badgeColor: string | null;
+  badgePublicVisible: boolean;
+  displayOrder: number;
+  isPrimaryTier: boolean;
+  pricingStatus: 'provisional' | 'approved';
   grandfatherExisting: boolean;
   entitlements: Record<string, boolean>;
   trialDays: number;
@@ -634,6 +656,20 @@ export interface QuotaUsageDto {
   storageAlertLevel: 'ok' | 'warning' | 'critical';
 }
 
+export interface SubscriptionHistoryDto {
+  id: string;
+  eventType: string;
+  fromPlanCode: string | null;
+  toPlanCode: string | null;
+  fromStatus: string | null;
+  toStatus: string | null;
+  billingPeriod: string | null;
+  branchCount: number | null;
+  pricingSnapshot: Record<string, unknown>;
+  reason: string | null;
+  createdAt: string;
+}
+
 export interface OrganizationSubscriptionDto {
   id: string;
   organizationId: string;
@@ -641,6 +677,10 @@ export interface OrganizationSubscriptionDto {
   plan: SubscriptionPlanDto;
   status: SubscriptionStatus;
   billingPeriod: 'monthly' | 'annual';
+  selectedBranchCount: number;
+  pricingSnapshot: Record<string, unknown>;
+  priceLockedUntil: string | null;
+  activatedAt: string | null;
   trialEndsAt: string | null;
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
@@ -651,6 +691,7 @@ export interface OrganizationSubscriptionDto {
   effectiveEntitlements: Record<string, boolean>;
   usage: QuotaUsageDto;
   billingRecords: SubscriptionBillingRecordDto[];
+  history?: SubscriptionHistoryDto[];
   updatedAt: string;
 }
 
@@ -756,10 +797,14 @@ export interface SubscriptionAddonDto {
   id: string;
   code: string;
   name: string;
-  addonType: 'extra_branch' | 'extra_storage_mb' | 'extra_staff' | 'integration' | 'support';
+  description?: string | null;
+  addonType: 'extra_branch' | 'extra_storage_mb' | 'extra_staff' | 'sms_credits' | 'integration' | 'support';
   unitQuantity: number;
   monthlyPriceCentavos: number | null;
   currencyCode: string;
+  billingFrequency?: 'monthly' | 'one_time' | 'usage';
+  eligiblePlanCodes?: string[];
+  annualDiscountEligible?: boolean;
   isProposedDefault: boolean;
   status: RecordStatus;
 }

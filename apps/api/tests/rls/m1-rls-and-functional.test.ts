@@ -450,7 +450,7 @@ describe.skipIf(!hasDbEnv)('M1 Real-PostgreSQL RLS & Functional Suite', () => {
     ).data;
     expect(storageRows.some((r) => r.organizationId === orgAId)).toBe(true);
 
-    // System status confirms all 31 tenant tables enforce FORCE RLS with policies.
+    // System status confirms all 32 tenant tables enforce FORCE RLS with policies.
     const systemRes = await app.request('/api/v1/admin/system', {
       headers: { Cookie: superAdminCookie },
     });
@@ -461,7 +461,7 @@ describe.skipIf(!hasDbEnv)('M1 Real-PostgreSQL RLS & Functional Suite', () => {
       }
     ).data;
     expect(sys.dbConnected).toBe(true);
-    expect(sys.rlsTablesChecked).toBe(31);
-    expect(sys.rlsCompliantCount).toBe(31);
+    expect(sys.rlsTablesChecked).toBe(32);
+    expect(sys.rlsCompliantCount).toBe(32);
   });
 });

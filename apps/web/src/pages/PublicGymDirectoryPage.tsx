@@ -57,6 +57,7 @@ export function PublicGymDirectoryPage() {
             <BrandLogo variant="light" size={32} subtitle="Public Gym Directory" />
           </Link>
           <div style={{ display: 'flex', gap: 8 }}>
+            <Link to="/pricing" className="btn btn-secondary btn-sm">Plans & Pricing</Link>
             <Link to="/login" className="btn btn-secondary btn-sm">Studio Sign In</Link>
             <Link to="/register" className="btn btn-primary btn-sm">List Your Gym</Link>
           </div>

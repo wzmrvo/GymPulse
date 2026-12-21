@@ -75,6 +75,10 @@ export function LoginPage() {
           <Link to="/register" style={{ fontWeight: 600 }}>
             Register your gym organization
           </Link>
+          {' · '}
+          <Link to="/pricing" style={{ fontWeight: 600 }}>
+            Plans & Pricing
+          </Link>
         </p>
 
         <div className="auth-trust-row">

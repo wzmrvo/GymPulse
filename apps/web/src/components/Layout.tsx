@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 import { loadOfflineQueue } from '../lib/offline-queue';
@@ -46,12 +46,30 @@ export function Layout({ children }: { children: ReactNode }) {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [offlineCount, setOfflineCount] = useState(() => loadOfflineQueue().length);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [subBannerStatus, setSubBannerStatus] = useState<{ status: string; planName: string } | null>(null);
 
   useEffect(() => {
     if (!auth || auth.role === 'super_admin' || !auth.organization) return;
     apiRequest<{ data: BranchDto[] }>('/branches?status=active')
       .then((res) => setBranches(res.data))
       .catch(() => setBranches([]));
+  }, [auth]);
+
+  useEffect(() => {
+    if (!auth || (auth.role !== 'owner' && auth.role !== 'branch_manager') || !auth.organization) {
+      setSubBannerStatus(null);
+      return;
+    }
+    apiRequest<{ data: { subscription: { status: string; plan: { name: string } } } }>('/subscription')
+      .then((res) => {
+        const st = res.data.subscription.status;
+        if (st === 'preview' || st === 'pending_payment') {
+          setSubBannerStatus({ status: st, planName: res.data.subscription.plan.name });
+        } else {
+          setSubBannerStatus(null);
+        }
+      })
+      .catch(() => setSubBannerStatus(null));
   }, [auth]);
 
   useEffect(() => {
@@ -372,6 +390,35 @@ export function Layout({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
+
+        {subBannerStatus && (
+          <div
+            role="status"
+            style={{
+              background: subBannerStatus.status === 'pending_payment' ? '#fef3c7' : '#eff6ff',
+              borderBottom: `1px solid ${subBannerStatus.status === 'pending_payment' ? '#fde68a' : '#bfdbfe'}`,
+              color: subBannerStatus.status === 'pending_payment' ? '#92400e' : '#1e40af',
+              padding: '8px 20px',
+              fontSize: '0.84rem',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <span>
+              {subBannerStatus.status === 'pending_payment' ? (
+                <><strong>Payment Pending Review:</strong> Your <strong>{subBannerStatus.planName}</strong> subscription is awaiting Super Admin confirmation. No paid charges have been settled yet.</>
+              ) : (
+                <><strong>Preview Mode:</strong> You are exploring <strong>{subBannerStatus.planName}</strong> before activation. Switch plans or submit payment anytime.</>
+              )}
+            </span>
+            <Link to="/subscription" className="btn btn-primary btn-sm" style={{ textDecoration: 'none' }}>
+              Manage Subscription
+            </Link>
+          </div>
+        )}
 
         <main className="content">{children}</main>
       </div>

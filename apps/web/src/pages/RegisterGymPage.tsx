@@ -1,15 +1,31 @@
 import { Building2, ShieldCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
 import { PasswordInput } from '../components/PasswordInput';
-import { ErrorBanner } from '../components/StateViews';
+import { ErrorBanner, StatusChip } from '../components/StateViews';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError } from '../lib/api';
+
+const PLAN_NAMES: Record<string, string> = {
+  solo_gym: 'Solo Gym',
+  multi_branch: 'Multi-Branch',
+  enterprise: 'Enterprise',
+};
 
 export function RegisterGymPage() {
   const { registerGym } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const selectedPlanCode = searchParams.get('plan') || undefined;
+  const selectedBilling = (searchParams.get('billing') === 'annual' ? 'annual' : 'monthly') as 'monthly' | 'annual';
+  const selectedBranches = Math.max(1, Number(searchParams.get('branches') || '1') || 1);
+  const startInPreview = searchParams.get('preview') === '1' || Boolean(selectedPlanCode);
+
+  // Stable idempotency key per registration page session to prevent duplicate org creation.
+  const registrationKey = useMemo(() => `reg-${crypto.randomUUID()}`, []);
+
   const [form, setForm] = useState({
     orgName: '',
     mainBranchName: 'Main Branch',
@@ -28,8 +44,19 @@ export function RegisterGymPage() {
     setError('');
     setSubmitting(true);
     try {
-      await registerGym(form);
-      navigate('/');
+      await registerGym({
+        ...form,
+        ...(selectedPlanCode
+          ? {
+              planCode: selectedPlanCode,
+              billingPeriod: selectedBilling,
+              selectedBranchCount: selectedBranches,
+              startInPreview,
+              registrationKey,
+            }
+          : { registrationKey }),
+      });
+      navigate(selectedPlanCode ? '/subscription' : '/');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to register gym');
     } finally {
@@ -43,9 +70,19 @@ export function RegisterGymPage() {
         <div style={{ marginBottom: 12 }}>
           <BrandLogo variant="light" size={36} subtitle="FITNESS OPERATIONS SaaS" />
         </div>
-        <p className="page-subtitle" style={{ marginBottom: 20 }}>
+        <p className="page-subtitle" style={{ marginBottom: 14 }}>
           Creates your isolated gym organization and primary branch. No card required.
         </p>
+
+        {selectedPlanCode && (
+          <div style={{ marginBottom: 16, padding: 10, borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe', fontSize: '0.84rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div>
+              <strong>{PLAN_NAMES[selectedPlanCode] ?? selectedPlanCode}</strong> · {selectedBilling} · {selectedBranches} branch(es)
+              <div style={{ fontSize: '0.76rem', color: '#1e40af' }}>Starts in private preview mode (no charges)</div>
+            </div>
+            <Link to="/pricing" style={{ fontSize: '0.78rem', fontWeight: 600 }}>Change</Link>
+          </div>
+        )}
 
         <ErrorBanner message={error} />
 
@@ -140,14 +177,15 @@ export function RegisterGymPage() {
 
         <p style={{ marginTop: 18, marginBottom: 0, fontSize: '0.88rem', color: 'var(--slate-600)', textAlign: 'center' }}>
           Already have an account?{' '}
-          <Link to="/login" style={{ fontWeight: 600 }}>
-            Sign in
-          </Link>
+          <Link to="/login" style={{ fontWeight: 600 }}>Sign in</Link>
+          {' · '}
+          <Link to="/pricing" style={{ fontWeight: 600 }}>Compare Plans</Link>
         </p>
 
         <div className="auth-trust-row">
           <ShieldCheck size={13} aria-hidden="true" />
-          <span>Strict single-org isolation · Free S0 pilot tier</span>
+          <span>Strict single-org isolation</span>
+          <StatusChip tone="info" label="Preview Safe" />
         </div>
       </div>
     </div>

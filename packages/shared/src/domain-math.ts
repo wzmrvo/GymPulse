@@ -130,3 +130,127 @@ export function formatCentavos(centavos: number, currencyCode = 'PHP'): string {
 export function normalizeMemberName(fullName: string): string {
   return fullName.trim().toLowerCase().replace(/\s+/g, ' ');
 }
+
+// ============================================================================
+// M8 — Subscription Annual Billing (10-Month Model) & Proration Math
+// All calculations use integer centavos. Never counts past payments as savings.
+// ============================================================================
+
+export function calculateAnnualBilling(monthlyCentavos: number): {
+  annualTotalCentavos: number;
+  effectiveMonthlyCentavos: number;
+  savingsCentavos: number;
+  monthsCharged: number;
+  monthsProvided: number;
+} {
+  const safeMonthly = Math.max(0, Math.round(monthlyCentavos));
+  const annualTotalCentavos = safeMonthly * 10;
+  return {
+    annualTotalCentavos,
+    effectiveMonthlyCentavos: Math.round(annualTotalCentavos / 12),
+    savingsCentavos: safeMonthly * 2,
+    monthsCharged: 10,
+    monthsProvided: 12,
+  };
+}
+
+export function calculateSubscriptionQuote(input: {
+  monthlyBaseCentavos: number | null;
+  annualBaseCentavos: number | null;
+  includedBranches: number;
+  extraBranchMonthlyCentavos: number | null;
+  extraBranchAnnualCentavos: number | null;
+  billingPeriod: 'monthly' | 'annual';
+  branchCount: number;
+  currencyCode?: string;
+  addons?: Array<{
+    code: string;
+    name: string;
+    unitPriceCentavos: number | null;
+    quantity: number;
+    annualDiscountEligible: boolean;
+  }>;
+}): {
+  billingPeriod: 'monthly' | 'annual';
+  currencyCode: string;
+  branchCount: number;
+  includedBranches: number;
+  extraBranchCount: number;
+  baseChargeCentavos: number;
+  extraBranchesChargeCentavos: number;
+  addonsChargeCentavos: number;
+  totalDueCentavos: number;
+  effectiveMonthlyCentavos: number;
+  annualSavingsCentavos: number;
+  priceLockedMonths: number;
+} {
+  const currencyCode = input.currencyCode ?? 'PHP';
+  const branchCount = Math.max(1, Math.floor(input.branchCount));
+  const includedBranches = Math.max(1, Math.floor(input.includedBranches));
+  const extraBranchCount = Math.max(0, branchCount - includedBranches);
+
+  const monthlyBase = input.monthlyBaseCentavos ?? 0;
+  const annualBase = input.annualBaseCentavos ?? monthlyBase * 10;
+  const extraMonthly = input.extraBranchMonthlyCentavos ?? 0;
+  const extraAnnual = input.extraBranchAnnualCentavos ?? extraMonthly * 10;
+
+  const isAnnual = input.billingPeriod === 'annual';
+  const baseChargeCentavos = isAnnual ? annualBase : monthlyBase;
+  const extraBranchesChargeCentavos =
+    extraBranchCount * (isAnnual ? extraAnnual : extraMonthly);
+
+  let addonsChargeCentavos = 0;
+  let addonsMonthlyTotal = 0;
+  let addonsAnnualTotal = 0;
+  for (const a of input.addons ?? []) {
+    const qty = Math.max(0, Math.floor(a.quantity));
+    const unit = a.unitPriceCentavos ?? 0;
+    const m = unit * qty;
+    // Direct operational-cost add-ons (e.g., SMS packs) are NOT automatically discounted.
+    const y = a.annualDiscountEligible ? m * 10 : m * 12;
+    addonsMonthlyTotal += m;
+    addonsAnnualTotal += y;
+    addonsChargeCentavos += isAnnual ? y : m;
+  }
+
+  const totalDueCentavos = baseChargeCentavos + extraBranchesChargeCentavos + addonsChargeCentavos;
+  const effectiveMonthlyCentavos = isAnnual ? Math.round(totalDueCentavos / 12) : totalDueCentavos;
+  const next12MonthsMonthly = monthlyBase * 12 + extraBranchCount * extraMonthly * 12 + addonsMonthlyTotal * 12;
+  const next12MonthsAnnual = annualBase + extraBranchCount * extraAnnual + addonsAnnualTotal;
+  const annualSavingsCentavos = Math.max(0, next12MonthsMonthly - next12MonthsAnnual);
+
+  return {
+    billingPeriod: input.billingPeriod,
+    currencyCode,
+    branchCount,
+    includedBranches,
+    extraBranchCount,
+    baseChargeCentavos,
+    extraBranchesChargeCentavos,
+    addonsChargeCentavos,
+    totalDueCentavos,
+    effectiveMonthlyCentavos,
+    annualSavingsCentavos,
+    priceLockedMonths: isAnnual ? 12 : 1,
+  };
+}
+
+export function calculateMonthlyToAnnualCredit(input: {
+  monthlyRateCentavos: number;
+  daysRemainingInMonth: number;
+  daysInMonth?: number;
+}): number {
+  const daysInMonth = Math.max(1, input.daysInMonth ?? 30);
+  const remaining = Math.max(0, Math.min(daysInMonth, input.daysRemainingInMonth));
+  return Math.round((Math.max(0, input.monthlyRateCentavos) * remaining) / daysInMonth);
+}
+
+export function calculateMidCycleAnnualBranchCharge(input: {
+  extraBranchAnnualCentavos: number;
+  daysRemainingInYear: number;
+  daysInYear?: number;
+}): number {
+  const daysInYear = Math.max(1, input.daysInYear ?? 365);
+  const remaining = Math.max(0, Math.min(daysInYear, input.daysRemainingInYear));
+  return Math.round((Math.max(0, input.extraBranchAnnualCentavos) * remaining) / daysInYear);
+}
