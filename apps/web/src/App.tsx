@@ -4,10 +4,18 @@ import { LoadingState } from './components/StateViews';
 import { ToastProvider } from './components/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
+import { AdminBackupsPage } from './pages/admin/AdminBackupsPage';
+import { AdminBrandsVerificationPage } from './pages/admin/AdminBrandsVerificationPage';
+import { AdminConfigCenterPage } from './pages/admin/AdminConfigCenterPage';
 import { AdminOrganizationsPage } from './pages/admin/AdminOrganizationsPage';
 import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
+import { AdminPlatformAnalyticsPage } from './pages/admin/AdminPlatformAnalyticsPage';
+import { AdminPlatformConfigPage } from './pages/admin/AdminPlatformConfigPage';
+import { AdminStorageDeletionPage } from './pages/admin/AdminStorageDeletionPage';
+import { AdminSubscriptionsPage } from './pages/admin/AdminSubscriptionsPage';
 import { AdminSystemPage } from './pages/admin/AdminSystemPage';
 import { AdminInspectPage } from './pages/AdminInspectPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BranchesPage } from './pages/BranchesPage';
@@ -21,8 +29,12 @@ import { MembersPage } from './pages/MembersPage';
 import { MembershipsPage } from './pages/MembershipsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { OrganizationPage } from './pages/OrganizationPage';
+import { PublicGymDirectoryPage } from './pages/PublicGymDirectoryPage';
+import { PublicGymProfilePage } from './pages/PublicGymProfilePage';
 import { RegisterGymPage } from './pages/RegisterGymPage';
+import { RelationshipsPage } from './pages/RelationshipsPage';
 import { StaffPage } from './pages/StaffPage';
+import { SubscriptionPage } from './pages/SubscriptionPage';
 
 function ProtectedRoutes() {
   const { auth, loading } = useAuth();
@@ -49,6 +61,13 @@ function ProtectedRoutes() {
             <Route path="/" element={<AdminOverviewPage />} />
             <Route path="/admin" element={<AdminOverviewPage />} />
             <Route path="/admin/organizations" element={<AdminOrganizationsPage />} />
+            <Route path="/admin/brands-verification" element={<AdminBrandsVerificationPage />} />
+            <Route path="/admin/config-center" element={<AdminConfigCenterPage />} />
+            <Route path="/admin/analytics" element={<AdminPlatformAnalyticsPage />} />
+            <Route path="/admin/subscriptions" element={<AdminSubscriptionsPage />} />
+            <Route path="/admin/storage" element={<AdminStorageDeletionPage />} />
+            <Route path="/admin/backups" element={<AdminBackupsPage />} />
+            <Route path="/admin/config" element={<AdminPlatformConfigPage />} />
             <Route path="/admin/system" element={<AdminSystemPage />} />
             <Route path="/admin/audit-logs" element={<AdminAuditLogsPage />} />
             <Route path="/admin/inspect" element={<AdminInspectPage />} />
@@ -61,9 +80,12 @@ function ProtectedRoutes() {
             <Route path="/members" element={<MembersPage />} />
             <Route path="/memberships" element={<MembershipsPage />} />
             <Route path="/finance" element={<FinancePage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
             <Route path="/gymrank" element={<GymRankPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/organization" element={<OrganizationPage />} />
+            <Route path="/relationships" element={<RelationshipsPage />} />
+            <Route path="/subscription" element={<SubscriptionPage />} />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/staff" element={<StaffPage />} />
             <Route path="/audit-logs" element={<AuditLogsPage />} />
@@ -85,6 +107,8 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterGymPage />} />
           <Route path="/kiosk/:token" element={<KioskCheckInPage />} />
+          <Route path="/gyms" element={<PublicGymDirectoryPage />} />
+          <Route path="/gyms/:slug" element={<PublicGymProfilePage />} />
           <Route path="/*" element={<ProtectedRoutes />} />
         </Routes>
       </ToastProvider>

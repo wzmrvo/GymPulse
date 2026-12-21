@@ -28,6 +28,7 @@ const CATEGORIES: Array<[GymRankCategory, string]> = [
   ['visits', 'Most Visits'],
   ['unique_members', 'Most Active Members'],
   ['engagement', 'Engagement %'],
+  ['consistency', 'Consistency %'],
 ];
 
 export function GymRankPage() {
@@ -308,6 +309,12 @@ export function GymRankPage() {
                             {entry.engagementPct}%
                           </div>
                         </div>
+                        <div>
+                          <div className="stat-label">Consistency</div>
+                          <div style={{ fontSize: '1.3rem', fontWeight: 700 }} className="tabular-nums">
+                            {entry.consistencyPct}%
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -332,6 +339,8 @@ export function GymRankPage() {
             <span>
               Anti-manipulation protection: cancelled, rejected, and test attendance records are excluded.
               Subscription tier never affects GymRank scores.
+              {board.config?.isProposedDefault &&
+                ' (Current scoring weights & thresholds are configurable proposed defaults awaiting owner finalization.)'}
             </span>
           </div>
         </>

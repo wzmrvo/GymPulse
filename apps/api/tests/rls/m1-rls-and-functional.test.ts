@@ -84,6 +84,8 @@ describe.skipIf(!hasDbEnv)('M1 Real-PostgreSQL RLS & Functional Suite', () => {
     const orgIds = [orgAId, orgBId].filter(Boolean);
     if (orgIds.length > 0) {
       await adminPool.query('DELETE FROM audit_logs WHERE organization_id = ANY($1::uuid[])', [orgIds]);
+      await adminPool.query('DELETE FROM subscription_billing_records WHERE organization_id = ANY($1::uuid[])', [orgIds]);
+      await adminPool.query('DELETE FROM organization_subscriptions WHERE organization_id = ANY($1::uuid[])', [orgIds]);
       await adminPool.query('DELETE FROM staff_branch_assignments WHERE organization_id = ANY($1::uuid[])', [orgIds]);
       await adminPool.query('DELETE FROM branch_addition_requests WHERE organization_id = ANY($1::uuid[])', [orgIds]);
       await adminPool.query('DELETE FROM sessions WHERE organization_id = ANY($1::uuid[]) OR user_id = $2', [orgIds, superAdminUserId]);
@@ -448,7 +450,7 @@ describe.skipIf(!hasDbEnv)('M1 Real-PostgreSQL RLS & Functional Suite', () => {
     ).data;
     expect(storageRows.some((r) => r.organizationId === orgAId)).toBe(true);
 
-    // System status confirms all 21 tenant tables enforce FORCE RLS with policies.
+    // System status confirms all 31 tenant tables enforce FORCE RLS with policies.
     const systemRes = await app.request('/api/v1/admin/system', {
       headers: { Cookie: superAdminCookie },
     });
@@ -459,7 +461,7 @@ describe.skipIf(!hasDbEnv)('M1 Real-PostgreSQL RLS & Functional Suite', () => {
       }
     ).data;
     expect(sys.dbConnected).toBe(true);
-    expect(sys.rlsTablesChecked).toBe(21);
-    expect(sys.rlsCompliantCount).toBe(21);
+    expect(sys.rlsTablesChecked).toBe(31);
+    expect(sys.rlsCompliantCount).toBe(31);
   });
 });

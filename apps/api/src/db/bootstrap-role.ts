@@ -73,10 +73,89 @@ async function main() {
         IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gymrank_get_logo_meta') THEN
           GRANT EXECUTE ON FUNCTION gymrank_get_logo_meta(uuid) TO gympulse_app;
         END IF;
+        IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'parent_reporting_get_child_aggregate') THEN
+          GRANT EXECUTE ON FUNCTION parent_reporting_get_child_aggregate(uuid, uuid, date, date) TO gympulse_app;
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gymrank_compute_leaderboard_v2') THEN
+          GRANT EXECUTE ON FUNCTION gymrank_compute_leaderboard_v2(timestamptz) TO gympulse_app;
+        END IF;
       END
       $$;
     `);
-    console.log('Applied least-privilege grants (M1–M3).');
+    const m5Path = path.join(__dirname, 'migrations', '0008_complete_platform_modules.sql');
+    const m5Exists = await fs.access(m5Path).then(() => true, () => false);
+    if (m5Exists) {
+      await client.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'organization_relationships') THEN
+            GRANT SELECT, INSERT, UPDATE ON
+              organization_relationships,
+              reporting_permissions,
+              subscription_plans,
+              organization_subscriptions,
+              subscription_billing_records,
+              gymrank_configs,
+              learning_guides,
+              deletion_requests,
+              support_tickets
+            TO gympulse_app;
+          END IF;
+        END
+        $$;
+      `);
+    }
+    const m6Path = path.join(__dirname, 'migrations', '0009_super_admin_control_plane.sql');
+    const m6Exists = await fs.access(m6Path).then(() => true, () => false);
+    if (m6Exists) {
+      await client.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'platform_configs') THEN
+            GRANT SELECT, INSERT, UPDATE ON
+              admin_roles,
+              platform_configs,
+              platform_config_versions,
+              subscription_addons,
+              subscription_discounts,
+              organization_addons,
+              legal_holds,
+              backup_records,
+              restore_operations,
+              integration_configs,
+              platform_jobs,
+              gymrank_disputes
+            TO gympulse_app;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON admin_role_assignments TO gympulse_app;
+          END IF;
+        END
+        $$;
+      `);
+    }
+    const m7Path = path.join(__dirname, 'migrations', '0010_unified_brand_profile_verification.sql');
+    const m7Exists = await fs.access(m7Path).then(() => true, () => false);
+    if (m7Exists) {
+      await client.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'verification_applications') THEN
+            GRANT SELECT, INSERT, UPDATE ON
+              brands,
+              organization_brand_affiliations,
+              verification_applications
+            TO gympulse_app;
+          END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'public_gym_directory_list') THEN
+            GRANT EXECUTE ON FUNCTION public_gym_directory_list(text, text, boolean) TO gympulse_app;
+          END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'public_gym_profile_get') THEN
+            GRANT EXECUTE ON FUNCTION public_gym_profile_get(text) TO gympulse_app;
+          END IF;
+        END
+        $$;
+      `);
+    }
+    console.log('Applied least-privilege grants (M1–M7).');
   } finally {
     client.release();
     await pool.end();

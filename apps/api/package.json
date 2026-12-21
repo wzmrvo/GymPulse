@@ -11,7 +11,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:bootstrap-role": "tsx src/db/bootstrap-role.ts",
     "test:unit": "vitest run tests/unit",
-    "test:rls": "vitest run tests/rls",
+    "test:rls": "vitest run tests/rls --no-file-parallelism",
     "bench:crypto": "tsx scripts/bench-crypto.ts",
     "ops:backup": "tsx scripts/backup-db.ts",
     "ops:verify-restore": "tsx scripts/verify-restore.ts",

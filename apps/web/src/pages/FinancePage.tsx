@@ -2,6 +2,7 @@ import {
   formatCentavos,
   type BranchDto,
   type CursorPage,
+  type FinancePeriodReportDto,
   type FinanceSummaryDto,
   type MemberDto,
   type MemberPaymentDto,
@@ -21,6 +22,8 @@ export function FinancePage() {
   const [payments, setPayments] = useState<MemberPaymentDto[]>([]);
   const [expenses, setExpenses] = useState<OperatingExpenseDto[]>([]);
   const [summary, setSummary] = useState<FinanceSummaryDto | null>(null);
+  const [periodReport, setPeriodReport] = useState<FinancePeriodReportDto | null>(null);
+  const [reportPeriod, setReportPeriod] = useState<'daily' | 'monthly' | 'yearly'>('monthly');
   const [receipt, setReceipt] = useState<PaymentReceiptDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,19 +70,23 @@ export function FinancePage() {
         setExpForm((f) => ({ ...f, branchId: f.branchId || bRes.data[0]!.id }));
       }
       if (isManagerOrOwner) {
-        const [eRes, sRes] = await Promise.all([
+        const repQs = new URLSearchParams({ period: reportPeriod });
+        if (selectedBranchId !== 'ALL') repQs.set('branchId', selectedBranchId);
+        const [eRes, sRes, rRes] = await Promise.all([
           apiRequest<{ data: OperatingExpenseDto[] }>(`/finance/expenses${qs}`),
           apiRequest<{ data: FinanceSummaryDto }>(`/finance/summary${qs}`),
+          apiRequest<{ data: FinancePeriodReportDto }>(`/finance/reports?${repQs.toString()}`),
         ]);
         setExpenses(eRes.data);
         setSummary(sRes.data);
+        setPeriodReport(rRes.data);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load finance data');
     } finally {
       setLoading(false);
     }
-  }, [isManagerOrOwner, selectedBranchId]);
+  }, [isManagerOrOwner, selectedBranchId, reportPeriod]);
 
   useEffect(() => {
     void load();
@@ -200,21 +207,82 @@ export function FinancePage() {
       {success && <div className="alert alert-success">{success}</div>}
 
       {summary && (
-        <div className="grid-3">
+        <div className="grid-4">
           <div className="card">
             <div className="stat-label">Gross Revenue</div>
-            <div className="stat-value">{formatCentavos(summary.grossRevenueCentavos, summary.currencyCode)}</div>
+            <div className="stat-value" style={{ fontSize: '1.4rem' }}>{formatCentavos(summary.grossRevenueCentavos, summary.currencyCode)}</div>
             <div style={{ color: 'var(--ink-muted)', fontSize: '0.82rem' }}>Refunds: −{formatCentavos(summary.refundsCentavos, summary.currencyCode)}</div>
           </div>
           <div className="card">
             <div className="stat-label">Net Revenue</div>
-            <div className="stat-value">{formatCentavos(summary.netRevenueCentavos, summary.currencyCode)}</div>
+            <div className="stat-value" style={{ fontSize: '1.4rem' }}>{formatCentavos(summary.netRevenueCentavos, summary.currencyCode)}</div>
             <div style={{ color: 'var(--ink-muted)', fontSize: '0.82rem' }}>Gross − Refunds</div>
           </div>
           <div className="card">
             <div className="stat-label">Operating Profit</div>
-            <div className="stat-value">{formatCentavos(summary.operatingProfitCentavos, summary.currencyCode)}</div>
+            <div className="stat-value" style={{ fontSize: '1.4rem' }}>{formatCentavos(summary.operatingProfitCentavos, summary.currencyCode)}</div>
             <div style={{ color: 'var(--ink-muted)', fontSize: '0.82rem' }}>Expenses: −{formatCentavos(summary.operatingExpensesCentavos, summary.currencyCode)}</div>
+          </div>
+          <div className="card">
+            <div className="stat-label">Outstanding Pending</div>
+            <div className="stat-value" style={{ fontSize: '1.4rem' }}>
+              {formatCentavos(periodReport?.outstandingPendingCentavos ?? 0, summary.currencyCode)}
+            </div>
+            <div style={{ color: 'var(--ink-muted)', fontSize: '0.82rem' }}>
+              {periodReport?.outstandingPendingCount ?? 0} awaiting confirmation
+            </div>
+          </div>
+        </div>
+      )}
+
+      {periodReport && (
+        <div className="card">
+          <div className="page-header" style={{ marginBottom: 10 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.04rem' }}>Period & Branch Revenue Report</h2>
+              <p className="page-subtitle" style={{ fontSize: '0.8rem' }}>
+                {periodReport.fromDate} → {periodReport.toDate}
+              </p>
+            </div>
+            <div className="filter-chips" style={{ marginBottom: 0 }}>
+              {(['daily', 'monthly', 'yearly'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`filter-chip ${reportPeriod === p ? 'active' : ''}`}
+                  style={{ textTransform: 'capitalize' }}
+                  onClick={() => setReportPeriod(p)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Branch</th>
+                  <th>Gross</th>
+                  <th>Refunds</th>
+                  <th>Net Revenue</th>
+                  <th>Expenses</th>
+                  <th>Operating Profit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {periodReport.byBranch.map((br) => (
+                  <tr key={br.branchId}>
+                    <td><strong>{br.branchName}</strong></td>
+                    <td className="tabular-nums">{formatCentavos(br.grossRevenueCentavos, periodReport.currencyCode)}</td>
+                    <td className="tabular-nums">−{formatCentavos(br.refundsCentavos, periodReport.currencyCode)}</td>
+                    <td className="tabular-nums">{formatCentavos(br.netRevenueCentavos, periodReport.currencyCode)}</td>
+                    <td className="tabular-nums">−{formatCentavos(br.operatingExpensesCentavos, periodReport.currencyCode)}</td>
+                    <td className="tabular-nums"><strong>{formatCentavos(br.operatingProfitCentavos, periodReport.currencyCode)}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

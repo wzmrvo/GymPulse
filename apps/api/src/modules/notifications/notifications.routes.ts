@@ -204,3 +204,84 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
 
   return c.json({ data: summary }, 200);
 });
+
+/**
+ * Operational events check (unfinished attendance, pending payments, storage usage)
+ * routed through provider-independent EmailProvider + BackgroundJobRunner (mock dev adapters).
+ */
+notificationsRoutes.get('/events', requireRoles('owner', 'branch_manager'), rateLimit('read', 60), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const db = c.get('db');
+  const sms = c.get('sms');
+  const email = c.get('email');
+
+  const events = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const unfRes = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM attendance_sessions WHERE organization_id = $1 AND status = 'unfinished'`,
+      [orgId],
+    );
+    const pendPayRes = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM member_payments WHERE organization_id = $1 AND status = 'pending'`,
+      [orgId],
+    );
+    const subRes = await tx.query<{ status: string }>(
+      `SELECT status FROM organization_subscriptions WHERE organization_id = $1 LIMIT 1`,
+      [orgId],
+    );
+    return {
+      providers: {
+        sms: { name: sms.name, isProduction: false },
+        email: { name: email.name, isProduction: email.isProductionProvider },
+      },
+      alerts: {
+        unfinishedAttendanceCount: Number(unfRes.rows[0]?.cnt ?? '0'),
+        pendingPaymentConfirmations: Number(pendPayRes.rows[0]?.cnt ?? '0'),
+        subscriptionStatus: subRes.rows[0]?.status ?? 'trialing',
+      },
+    };
+  });
+
+  return c.json({ data: events }, 200);
+});
+
+notificationsRoutes.post('/dispatch-operational', requireRoles('owner'), requireCsrf, rateLimit('write', 20), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const db = c.get('db');
+  const email = c.get('email');
+  const jobs = c.get('jobs');
+
+  const { jobId, result } = await jobs.run('notifications.dispatch_operational', orgId, async () => {
+    const counts = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const unfRes = await tx.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM attendance_sessions WHERE organization_id = $1 AND status = 'unfinished'`,
+        [orgId],
+      );
+      const pendPayRes = await tx.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM member_payments WHERE organization_id = $1 AND status = 'pending'`,
+        [orgId],
+      );
+      return {
+        unfinished: Number(unfRes.rows[0]?.cnt ?? '0'),
+        pendingPayments: Number(pendPayRes.rows[0]?.cnt ?? '0'),
+      };
+    });
+
+    const emailRes = await email.send({
+      organizationId: orgId,
+      toEmail: auth.email,
+      subject: `GYMPULSE Daily Operational Summary (${auth.organizationName ?? 'Studio'})`,
+      bodyText: `Unfinished attendance: ${counts.unfinished}. Pending payment confirmations: ${counts.pendingPayments}.`,
+      idempotencyKey: `ops_${orgId}_${new Date().toISOString().slice(0, 10)}`,
+    });
+    return {
+      provider: email.name,
+      isProductionProvider: email.isProductionProvider,
+      status: emailRes.status,
+      counts,
+    };
+  });
+
+  return c.json({ data: { jobId, ...result } }, 200);
+});

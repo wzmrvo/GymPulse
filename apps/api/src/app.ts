@@ -10,17 +10,35 @@ import {
   adminRoutes,
   auditRoutes,
   authRoutes,
+  controlPlaneRoutes,
+  maintenanceGuard,
   staffRoutes,
+  supportRoutes,
 } from './modules/administration/index.js';
-import { dashboardRoutes, helpRoutes } from './modules/analytics/index.js';
+import {
+  adminLearningRoutes,
+  analyticsRoutes,
+  dashboardRoutes,
+  helpRoutes,
+} from './modules/analytics/index.js';
 import { attendanceRoutes, kioskRoutes } from './modules/attendance/index.js';
 import { branchesRoutes, branchRequestsRoutes } from './modules/branches/index.js';
 import { financeRoutes } from './modules/finance/index.js';
-import { gymrankRoutes } from './modules/gymrank/index.js';
+import { adminGymRankRoutes, gymrankRoutes } from './modules/gymrank/index.js';
 import { filesRoutes, membersRoutes } from './modules/members/index.js';
 import { freezesRoutes, membershipsRoutes, plansRoutes } from './modules/memberships/index.js';
 import { notificationsRoutes } from './modules/notifications/index.js';
-import { organizationsRoutes } from './modules/organizations/index.js';
+import {
+  adminBrandsVerificationRoutes,
+  organizationsRoutes,
+  publicGymsRoutes,
+  relationshipsRoutes,
+  verificationRoutes,
+} from './modules/organizations/index.js';
+import { adminSubscriptionsRoutes, subscriptionRoutes } from './modules/subscriptions/index.js';
+import { MockEmailProvider, type EmailProvider } from './providers/email.js';
+import { InProcessJobRunner, type BackgroundJobRunner } from './providers/job-runner.js';
+import { MockPaymentGatewayProvider, type PaymentGatewayProvider } from './providers/payment-gateway.js';
 import { MockSmsProvider, type SmsProvider } from './providers/sms.js';
 import { LocalFilesystemStorageProvider, type StorageProvider } from './providers/storage.js';
 
@@ -30,6 +48,9 @@ export interface CreateAppOptions {
   rateLimiter?: RateLimiter;
   storage?: StorageProvider;
   sms?: SmsProvider;
+  email?: EmailProvider;
+  paymentGateway?: PaymentGatewayProvider;
+  jobs?: BackgroundJobRunner;
 }
 
 export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
@@ -37,6 +58,9 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   const rateLimiter = opts.rateLimiter ?? new MemoryRateLimiter();
   const storage = opts.storage ?? new LocalFilesystemStorageProvider('.local-storage');
   const sms = opts.sms ?? new MockSmsProvider();
+  const email = opts.email ?? new MockEmailProvider();
+  const paymentGateway = opts.paymentGateway ?? new MockPaymentGatewayProvider();
+  const jobs = opts.jobs ?? new InProcessJobRunner();
 
   app.use('*', securityHeaders);
   app.use('*', async (c, next) => {
@@ -45,6 +69,9 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
     c.set('rateLimiter', rateLimiter);
     c.set('storage', storage);
     c.set('sms', sms);
+    c.set('email', email);
+    c.set('paymentGateway', paymentGateway);
+    c.set('jobs', jobs);
     await next();
   });
 
@@ -80,6 +107,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   });
 
   const v1 = new Hono<AppEnv>();
+  v1.use('*', maintenanceGuard);
 
   v1.get('/health', async (c) => {
     const db = c.get('db');
@@ -128,6 +156,21 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // M4 GymRank & Public Self-Service Branch Entrance QR Kiosk
   v1.route('/gymrank', gymrankRoutes);
   v1.route('/kiosk', kioskRoutes);
+
+  // M5 Relationships, Analytics, Subscriptions, Support & Admin Config
+  v1.route('/relationships', relationshipsRoutes);
+  v1.route('/analytics', analyticsRoutes);
+  v1.route('/subscription', subscriptionRoutes);
+  v1.route('/support', supportRoutes);
+  v1.route('/admin/subscriptions', adminSubscriptionsRoutes);
+  v1.route('/admin/gymrank', adminGymRankRoutes);
+  v1.route('/admin/learning-guides', adminLearningRoutes);
+  v1.route('/admin', controlPlaneRoutes);
+
+  // M7 Unified Brands, Public Gym Profiles & Verification
+  v1.route('/public/gyms', publicGymsRoutes);
+  v1.route('/verification', verificationRoutes);
+  v1.route('/admin', adminBrandsVerificationRoutes);
 
   app.route('/api/v1', v1);
   return app;

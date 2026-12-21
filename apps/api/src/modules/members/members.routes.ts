@@ -25,6 +25,7 @@ import { requireCsrf } from '../../middleware/csrf.js';
 import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
 import { writeAuditEvent } from '../administration/index.js';
+import { assertMemberQuota, assertStorageQuota } from '../subscriptions/index.js';
 
 export const membersRoutes = new Hono<AppEnv>();
 export const filesRoutes = new Hono<AppEnv>();
@@ -204,6 +205,7 @@ membersRoutes.post('/', requireRoles('owner', 'branch_manager', 'staff'), requir
       status: r.status,
     }));
 
+    await assertMemberQuota(tx, orgId);
     // Atomically allocate stable org-unique human-readable Gym ID (R12, R14).
     const seqRes = await tx.query<{ gym_id_prefix: string; next_seq: string }>(
       `UPDATE organizations
@@ -842,6 +844,7 @@ membersRoutes.post('/:id/photo', requireRoles('owner', 'branch_manager', 'staff'
     .join('');
 
   const fileId = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertStorageQuota(tx, orgId, bytes.byteLength);
     const mRes = await tx.query<{ home_branch_id: string }>(
       'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2',
       [orgId, memberId],

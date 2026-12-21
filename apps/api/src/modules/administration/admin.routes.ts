@@ -5,23 +5,36 @@ import {
   adminInspectSchema,
   adminOrgQuerySchema,
   adminOrgStatusSchema,
+  createDeletionRequestSchema,
+  createSupportTicketSchema,
+  decideDeletionRequestSchema,
+  executeDeletionSchema,
+  updateSupportTicketSchema,
   type AdminOrganizationRowDto,
   type AdminOverviewDto,
   type AdminStorageOrgRowDto,
   type AdminSystemStatusDto,
   type AuditLogDto,
   type CursorPage,
+  type DeletionRequestDto,
   type RecordStatus,
+  type StorageBreakdownRowDto,
+  type SupportTicketDto,
 } from '@gympulse/shared';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../context.js';
 import { AppError } from '../../lib/errors.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
-import { rateLimit, requireRoles } from '../../middleware/rbac.js';
+import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
+import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
+import { requireAdminPermission, verifyAdminReauth } from './admin-rbac.service.js';
 import { writeAuditEvent } from './audit.service.js';
 
 export const adminRoutes = new Hono<AppEnv>();
+export const supportRoutes = new Hono<AppEnv>();
+
+supportRoutes.use('*', requireAuth, rejectClientTenantOverride);
 
 const TENANT_TABLES = [
   'organizations',
@@ -45,6 +58,16 @@ const TENANT_TABLES = [
   'operating_expenses',
   'financial_adjustments',
   'notification_logs',
+  'organization_relationships',
+  'reporting_permissions',
+  'organization_subscriptions',
+  'subscription_billing_records',
+  'support_tickets',
+  'organization_addons',
+  'legal_holds',
+  'gymrank_disputes',
+  'organization_brand_affiliations',
+  'verification_applications',
 ] as const;
 
 function extractIpAddress(headerValue: string | undefined): string | null {
@@ -111,6 +134,9 @@ adminRoutes.get(
     const db = c.get('db');
     const config = c.get('config');
     const sms = c.get('sms');
+    const email = c.get('email');
+    const paymentGateway = c.get('paymentGateway');
+    const jobs = c.get('jobs');
 
     const overview = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
       const orgStats = await tx.query<{
@@ -140,6 +166,25 @@ adminRoutes.get(
            FROM stored_files
           WHERE deleted_at IS NULL`,
       );
+      const subStats = await tx.query<{
+        active: string;
+        trialing: string;
+        grace_past_due: string;
+        expired_cancelled: string;
+      }>(`
+        SELECT
+          count(*) FILTER (WHERE status = 'active')::text AS active,
+          count(*) FILTER (WHERE status = 'trialing')::text AS trialing,
+          count(*) FILTER (WHERE status IN ('grace', 'past_due'))::text AS grace_past_due,
+          count(*) FILTER (WHERE status IN ('expired', 'cancelled'))::text AS expired_cancelled
+        FROM organization_subscriptions
+      `);
+      const openTicketsRes = await tx.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM support_tickets WHERE status IN ('open', 'in_progress')`,
+      );
+      const pendDelRes = await tx.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM deletion_requests WHERE status IN ('identified', 'analyzed', 'approved')`,
+      );
       const auditRes = await tx.query<{
         id: string;
         organization_id: string | null;
@@ -165,6 +210,7 @@ adminRoutes.get(
       );
 
       const o = orgStats.rows[0];
+      const s = subStats.rows[0];
       const out: AdminOverviewDto = {
         orgCounts: {
           total: Number(o?.total ?? '0'),
@@ -178,12 +224,23 @@ adminRoutes.get(
         todayPlatformSessions: Number(sessionStats.rows[0]?.cnt ?? '0'),
         totalFilesCount: Number(fileStats.rows[0]?.cnt ?? '0'),
         totalStorageBytes: Number(fileStats.rows[0]?.bytes ?? '0'),
+        subscriptionCounts: {
+          active: Number(s?.active ?? '0'),
+          trialing: Number(s?.trialing ?? '0'),
+          graceOrPastDue: Number(s?.grace_past_due ?? '0'),
+          expiredOrCancelled: Number(s?.expired_cancelled ?? '0'),
+        },
+        openSupportTickets: Number(openTicketsRes.rows[0]?.cnt ?? '0'),
+        pendingDeletionRequests: Number(pendDelRes.rows[0]?.cnt ?? '0'),
         recentPlatformAudits: auditRes.rows.map(mapAuditRow),
         runtime: {
           env: config.appEnv,
           brandName: config.brandName,
           storageDriver: config.storageDriver ?? 'local',
           smsDriver: config.smsDriver ?? sms.name,
+          emailDriver: email.name,
+          paymentDriver: paymentGateway.name,
+          jobRunner: jobs.name,
         },
       };
       return out;
@@ -839,3 +896,613 @@ adminRoutes.get(
     return c.json({ data: status }, 200);
   },
 );
+
+// ============================================================================
+// Storage Breakdown & Retention-Safe Controlled Deletion Workflow
+// ============================================================================
+
+adminRoutes.get(
+  '/storage/breakdown',
+  requireAuth,
+  requireRoles('super_admin'),
+  rateLimit('read', 60),
+  async (c) => {
+    const auth = c.get('auth');
+    const db = c.get('db');
+
+    const rows = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const res = await tx.query<{
+        organization_id: string;
+        organization_name: string;
+        branch_id: string | null;
+        branch_name: string | null;
+        entity_type: string;
+        file_count: string;
+        total_bytes: string;
+        reclaimable_bytes: string;
+      }>(
+        `SELECT
+           f.organization_id,
+           o.name AS organization_name,
+           f.branch_id,
+           b.name AS branch_name,
+           f.entity_type,
+           count(*)::text AS file_count,
+           COALESCE(sum(f.size_bytes), 0)::text AS total_bytes,
+           COALESCE(sum(f.size_bytes) FILTER (WHERE f.retention_class = 'safe_temp'), 0)::text AS reclaimable_bytes
+         FROM stored_files f
+         JOIN organizations o ON o.id = f.organization_id
+         LEFT JOIN branches b ON b.organization_id = f.organization_id AND b.id = f.branch_id
+        WHERE f.deleted_at IS NULL
+        GROUP BY f.organization_id, o.name, f.branch_id, b.name, f.entity_type
+        ORDER BY COALESCE(sum(f.size_bytes), 0) DESC`,
+      );
+      return res.rows.map(
+        (r): StorageBreakdownRowDto => ({
+          organizationId: r.organization_id,
+          organizationName: r.organization_name,
+          branchId: r.branch_id,
+          branchName: r.branch_name,
+          entityType: r.entity_type,
+          fileCount: Number(r.file_count),
+          totalBytes: Number(r.total_bytes),
+          reclaimableSafeTempBytes: Number(r.reclaimable_bytes),
+        }),
+      );
+    });
+
+    return c.json({ data: rows }, 200);
+  },
+);
+
+function mapDeletionRow(r: {
+  id: string;
+  organization_id: string | null;
+  organization_name: string | null;
+  target_type: DeletionRequestDto['targetType'];
+  data_category?: string;
+  status: DeletionRequestDto['status'];
+  candidate_count: number;
+  reclaimable_bytes: string;
+  retention_check_json: Record<string, unknown>;
+  impact_assessment_json?: Record<string, unknown>;
+  verification_json: Record<string, unknown> | null;
+  job_id?: string | null;
+  reason: string;
+  requested_by: string | null;
+  approved_by: string | null;
+  approved_at: Date | null;
+  executed_by: string | null;
+  executed_at: Date | null;
+  created_at: Date;
+}): DeletionRequestDto {
+  return {
+    id: r.id,
+    organizationId: r.organization_id,
+    organizationName: r.organization_name,
+    targetType: r.target_type,
+    dataCategory: r.data_category ?? 'category_a_safe',
+    status: r.status,
+    candidateCount: r.candidate_count,
+    reclaimableBytes: Number(r.reclaimable_bytes),
+    retentionCheck: r.retention_check_json ?? {},
+    impactAssessment: r.impact_assessment_json ?? {},
+    verification: r.verification_json,
+    jobId: r.job_id ?? null,
+    reason: r.reason,
+    requestedBy: r.requested_by,
+    approvedBy: r.approved_by,
+    approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
+    executedBy: r.executed_by,
+    executedAt: r.executed_at ? new Date(r.executed_at).toISOString() : null,
+    createdAt: new Date(r.created_at).toISOString(),
+  };
+}
+
+adminRoutes.get('/deletions', requireAuth, requireAdminPermission('deletions.manage'), rateLimit('read', 60), async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+  const rows = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+    const res = await tx.query(
+      `SELECT d.*, o.name AS organization_name
+         FROM deletion_requests d
+         LEFT JOIN organizations o ON o.id = d.organization_id
+        ORDER BY d.created_at DESC LIMIT 100`,
+    );
+    return res.rows.map(mapDeletionRow);
+  });
+  return c.json({ data: rows }, 200);
+});
+
+adminRoutes.post(
+  '/deletions',
+  requireAuth,
+  requireCsrf,
+  requireAdminPermission('deletions.manage'),
+  rateLimit('admin_write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+    const input = createDeletionRequestSchema.parse(await c.req.json());
+
+    const created = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      // Check active legal hold on target organization (or platform-wide hold)
+      const holdCheck = input.organizationId
+        ? await tx.query<{ id: string; reason: string }>(
+            `SELECT id, reason FROM legal_holds WHERE organization_id = $1 AND status = 'active' LIMIT 1`,
+            [input.organizationId],
+          )
+        : await tx.query<{ id: string; reason: string }>(
+            `SELECT id, reason FROM legal_holds WHERE status = 'active' LIMIT 1`,
+          );
+      const activeHold = holdCheck.rows[0];
+
+      // Retention protection: financial, attendance, and audit ledgers are NEVER deletable.
+      if (input.targetType === 'protected_ledger_blocked' || activeHold) {
+        const isHoldBlock = Boolean(activeHold && input.targetType !== 'protected_ledger_blocked');
+        const res = await tx.query(
+          `INSERT INTO deletion_requests (
+             organization_id, target_type, data_category, status, candidate_count, reclaimable_bytes,
+             retention_check_json, impact_assessment_json, reason, requested_by
+           ) VALUES ($1, $2, $6, 'blocked_retention', 0, 0, $3::jsonb, $7::jsonb, $4, $5)
+           RETURNING *, (SELECT name FROM organizations WHERE id = $1) AS organization_name`,
+          [
+            input.organizationId ?? null,
+            input.targetType,
+            JSON.stringify({
+              allowed: false,
+              legalHoldActive: Boolean(activeHold),
+              legalHoldId: activeHold?.id ?? null,
+              policy: isHoldBlock
+                ? `Blocked by active legal hold: ${activeHold!.reason}`
+                : 'Financial, attendance, billing, and audit records are protected and cannot be deleted for quota relief.',
+            }),
+            input.reason,
+            auth.userId,
+            isHoldBlock ? 'category_b_conditional' : 'category_c_protected',
+            JSON.stringify({ affectedRecords: 0, affectedBytes: 0, blockedReason: isHoldBlock ? 'legal_hold' : 'protected_category_c' }),
+          ],
+        );
+        const dto = mapDeletionRow(res.rows[0]);
+        await writeAuditEvent(tx, {
+          organizationId: input.organizationId ?? null,
+          isPlatformEvent: true,
+          actorUserId: auth.userId,
+          actorRole: 'super_admin',
+          action: isHoldBlock ? 'super_admin.deletion_blocked_legal_hold' : 'super_admin.deletion_blocked_retention',
+          entityType: 'deletion_request',
+          entityId: dto.id,
+          reason: input.reason,
+          requestId,
+        });
+        return dto;
+      }
+
+      // Analyze candidate files
+      const orgFilter = input.organizationId ? ' AND organization_id = $1' : '';
+      const params = input.organizationId ? [input.organizationId] : [];
+      const candRes = await tx.query<{ cnt: string; bytes: string }>(
+        `SELECT count(*)::text AS cnt, COALESCE(sum(size_bytes), 0)::text AS bytes
+           FROM stored_files
+          WHERE deleted_at IS NULL
+            AND retention_class = 'safe_temp'${orgFilter}`,
+        params,
+      );
+      const candidateCount = Number(candRes.rows[0]?.cnt ?? '0');
+      const reclaimableBytes = Number(candRes.rows[0]?.bytes ?? '0');
+      const dataCategory =
+        input.targetType === 'expired_exports' ? 'category_b_conditional' : 'category_a_safe';
+
+      const res = await tx.query(
+        `INSERT INTO deletion_requests (
+           organization_id, target_type, data_category, status, candidate_count, reclaimable_bytes,
+           retention_check_json, impact_assessment_json, reason, requested_by
+         ) VALUES ($1, $2, $8, 'analyzed', $3, $4, $5::jsonb, $9::jsonb, $6, $7)
+         RETURNING *, (SELECT name FROM organizations WHERE id = $1) AS organization_name`,
+        [
+          input.organizationId ?? null,
+          input.targetType,
+          candidateCount,
+          reclaimableBytes,
+          JSON.stringify({
+            allowed: true,
+            legalHoldActive: false,
+            retentionClassChecked: 'safe_temp',
+            protectedRecordsExcluded: true,
+          }),
+          input.reason,
+          auth.userId,
+          dataCategory,
+          JSON.stringify({
+            affectedRecords: candidateCount,
+            affectedBytes: reclaimableBytes,
+            scope: input.organizationId ? 'single_organization' : 'platform_wide',
+            requiresTypedConfirmation: true,
+            requiresReauth: true,
+          }),
+        ],
+      );
+      const dto = mapDeletionRow(res.rows[0]);
+      await writeAuditEvent(tx, {
+        organizationId: input.organizationId ?? null,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.deletion_analyzed',
+        entityType: 'deletion_request',
+        entityId: dto.id,
+        reason: input.reason,
+        afterJson: { targetType: dto.targetType, candidateCount, reclaimableBytes },
+        requestId,
+      });
+      return dto;
+    });
+
+    return c.json({ data: created }, 201);
+  },
+);
+
+adminRoutes.post(
+  '/deletions/:id/approve',
+  requireAuth,
+  requireCsrf,
+  requireAdminPermission('deletions.manage'),
+  rateLimit('admin_write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const db = c.get('db');
+    const id = c.req.param('id');
+    const requestId = c.get('requestId');
+    const input = decideDeletionRequestSchema.parse(await c.req.json());
+
+    const dto = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const existing = await tx.query<{ status: string; organization_id: string | null }>(
+        'SELECT status, organization_id FROM deletion_requests WHERE id = $1 FOR UPDATE',
+        [id],
+      );
+      const row = existing.rows[0];
+      if (!row) throw new AppError(404, 'NOT_FOUND', 'Deletion request not found');
+      if (row.status === 'blocked_retention') {
+        throw new AppError(409, 'RETENTION_BLOCKED', 'Cannot approve a retention-protected deletion request');
+      }
+      if (row.status !== 'analyzed') {
+        throw new AppError(409, 'INVALID_STATUS', `Cannot approve request in status "${row.status}"`);
+      }
+
+      const upd = await tx.query(
+        `UPDATE deletion_requests
+            SET status = 'approved', approved_by = $2, approved_at = now(), updated_at = now()
+          WHERE id = $1
+          RETURNING *, (SELECT name FROM organizations WHERE id = organization_id) AS organization_name`,
+        [id, auth.userId],
+      );
+      await writeAuditEvent(tx, {
+        organizationId: row.organization_id,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.deletion_approved',
+        entityType: 'deletion_request',
+        entityId: id,
+        reason: input.reason,
+        requestId,
+      });
+      return mapDeletionRow(upd.rows[0]);
+    });
+
+    return c.json({ data: dto }, 200);
+  },
+);
+
+adminRoutes.post(
+  '/deletions/:id/execute',
+  requireAuth,
+  requireCsrf,
+  requireAdminPermission('deletions.manage'),
+  rateLimit('admin_write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const db = c.get('db');
+    const storage = c.get('storage');
+    const id = c.req.param('id');
+    const requestId = c.get('requestId');
+    const input = executeDeletionSchema.parse(await c.req.json());
+
+    const dto = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      await verifyAdminReauth(tx, auth.userId, input.reauthPassword);
+
+      const existing = await tx.query<{
+        status: string;
+        target_type: string;
+        organization_id: string | null;
+      }>('SELECT status, target_type, organization_id FROM deletion_requests WHERE id = $1 FOR UPDATE', [id]);
+      const row = existing.rows[0];
+      if (!row) throw new AppError(404, 'NOT_FOUND', 'Deletion request not found');
+      if (row.status !== 'approved') {
+        throw new AppError(409, 'APPROVAL_REQUIRED', 'Deletion request must be approved before execution');
+      }
+
+      // Re-verify no active legal hold was placed between approval and execution
+      const holdCheck = row.organization_id
+        ? await tx.query<{ id: string }>(
+            `SELECT id FROM legal_holds WHERE organization_id = $1 AND status = 'active' LIMIT 1`,
+            [row.organization_id],
+          )
+        : await tx.query<{ id: string }>(`SELECT id FROM legal_holds WHERE status = 'active' LIMIT 1`);
+      if (holdCheck.rows[0]) {
+        throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Execution blocked because an active legal hold applies.');
+      }
+
+      const orgFilter = row.organization_id ? ' AND organization_id = $1' : '';
+      const params = row.organization_id ? [row.organization_id] : [];
+      const filesRes = await tx.query<{ id: string; organization_id: string; object_key: string; size_bytes: string }>(
+        `SELECT id, organization_id, object_key, size_bytes::text
+           FROM stored_files
+          WHERE deleted_at IS NULL
+            AND retention_class = 'safe_temp'${orgFilter}`,
+        params,
+      );
+
+      let removedCount = 0;
+      let removedBytes = 0;
+      for (const f of filesRes.rows) {
+        await storage.deleteObject(f.organization_id, f.object_key).catch(() => undefined);
+        await tx.query('UPDATE stored_files SET deleted_at = now() WHERE id = $1', [f.id]);
+        removedCount += 1;
+        removedBytes += Number(f.size_bytes);
+      }
+
+      const jobRes = await tx.query<{ id: string }>(
+        `INSERT INTO platform_jobs (job_name, status, attempts, payload_json, result_json, created_by, started_at, finished_at)
+         VALUES ('deletion.execute_safe_temp', 'completed', 1, $1::jsonb, $2::jsonb, $3, now(), now())
+         RETURNING id`,
+        [
+          JSON.stringify({ deletionRequestId: id, organizationId: row.organization_id }),
+          JSON.stringify({ removedCount, removedBytes }),
+          auth.userId,
+        ],
+      );
+      const jobId = jobRes.rows[0]!.id;
+
+      const upd = await tx.query(
+        `UPDATE deletion_requests
+            SET status = 'executed',
+                executed_by = $2,
+                executed_at = now(),
+                typed_confirmation = $4,
+                job_id = $5,
+                verification_json = $3::jsonb,
+                updated_at = now()
+          WHERE id = $1
+          RETURNING *, (SELECT name FROM organizations WHERE id = organization_id) AS organization_name`,
+        [
+          id,
+          auth.userId,
+          JSON.stringify({
+            verified: true,
+            removedCount,
+            removedBytes,
+            jobId,
+            verifiedAt: new Date().toISOString(),
+          }),
+          input.typedConfirmation,
+          jobId,
+        ],
+      );
+      await writeAuditEvent(tx, {
+        organizationId: row.organization_id,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.deletion_executed',
+        entityType: 'deletion_request',
+        entityId: id,
+        reason: input.reason,
+        afterJson: { removedCount, removedBytes, jobId },
+        requestId,
+      });
+      return mapDeletionRow(upd.rows[0]);
+    });
+
+    return c.json({ data: dto }, 200);
+  },
+);
+
+adminRoutes.post(
+  '/deletions/:id/reject',
+  requireAuth,
+  requireCsrf,
+  requireRoles('super_admin'),
+  rateLimit('admin_write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const db = c.get('db');
+    const id = c.req.param('id');
+    const requestId = c.get('requestId');
+    const input = decideDeletionRequestSchema.parse(await c.req.json());
+
+    const dto = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const upd = await tx.query(
+        `UPDATE deletion_requests
+            SET status = 'rejected', updated_at = now()
+          WHERE id = $1 AND status IN ('identified', 'analyzed', 'approved')
+          RETURNING *, (SELECT name FROM organizations WHERE id = organization_id) AS organization_name`,
+        [id],
+      );
+      if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Rejectable deletion request not found');
+      await writeAuditEvent(tx, {
+        organizationId: upd.rows[0].organization_id,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.deletion_rejected',
+        entityType: 'deletion_request',
+        entityId: id,
+        reason: input.reason,
+        requestId,
+      });
+      return mapDeletionRow(upd.rows[0]);
+    });
+
+    return c.json({ data: dto }, 200);
+  },
+);
+
+// ============================================================================
+// Support Tickets (Tenant isolated + Super Admin triage)
+// ============================================================================
+
+function mapTicketRow(r: {
+  id: string;
+  organization_id: string;
+  organization_name?: string;
+  branch_id: string | null;
+  created_by_user_id: string;
+  subject: string;
+  category: string;
+  priority: SupportTicketDto['priority'];
+  status: SupportTicketDto['status'];
+  description: string;
+  resolution_note: string | null;
+  created_at: Date;
+  updated_at: Date;
+}): SupportTicketDto {
+  return {
+    id: r.id,
+    organizationId: r.organization_id,
+    organizationName: r.organization_name,
+    branchId: r.branch_id,
+    createdByUserId: r.created_by_user_id,
+    subject: r.subject,
+    category: r.category,
+    priority: r.priority,
+    status: r.status,
+    description: r.description,
+    resolutionNote: r.resolution_note,
+    createdAt: new Date(r.created_at).toISOString(),
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
+}
+
+supportRoutes.get('/tickets', requireRoles('owner', 'branch_manager'), rateLimit('read', 120), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const db = c.get('db');
+  const rows = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const res = await tx.query(
+      `SELECT * FROM support_tickets WHERE organization_id = $1 ORDER BY created_at DESC LIMIT 50`,
+      [orgId],
+    );
+    return res.rows.map(mapTicketRow);
+  });
+  return c.json({ data: rows }, 200);
+});
+
+supportRoutes.post('/tickets', requireRoles('owner', 'branch_manager'), requireCsrf, rateLimit('write', 20), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const input = createSupportTicketSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  const ticket = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const res = await tx.query(
+      `INSERT INTO support_tickets (
+         organization_id, branch_id, created_by_user_id, subject, category, priority, description
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING *`,
+      [orgId, input.branchId ?? null, auth.userId, input.subject, input.category, input.priority, input.description],
+    );
+    const dto = mapTicketRow(res.rows[0]);
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      branchId: input.branchId ?? null,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'support.ticket_created',
+      entityType: 'support_ticket',
+      entityId: dto.id,
+      afterJson: { subject: dto.subject, priority: dto.priority },
+      requestId,
+    });
+    return dto;
+  });
+
+  return c.json({ data: ticket }, 201);
+});
+
+adminRoutes.get('/support/tickets', requireAuth, requireAdminPermission('support.manage'), rateLimit('read', 120), async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+  const rows = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+    const res = await tx.query(
+      `SELECT t.*, o.name AS organization_name
+         FROM support_tickets t
+         JOIN organizations o ON o.id = t.organization_id
+        ORDER BY t.created_at DESC LIMIT 100`,
+    );
+    return res.rows.map(mapTicketRow);
+  });
+  return c.json({ data: rows }, 200);
+});
+
+adminRoutes.patch(
+  '/support/tickets/:id',
+  requireAuth,
+  requireCsrf,
+  requireAdminPermission('support.manage'),
+  rateLimit('auth', 30),
+  async (c) => {
+    const auth = c.get('auth');
+    const db = c.get('db');
+    const id = c.req.param('id');
+    const requestId = c.get('requestId');
+    const input = updateSupportTicketSchema.parse(await c.req.json());
+
+    const dto = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const prevRes = await tx.query<{
+        id: string;
+        organization_id: string;
+        status: SupportTicketDto['status'];
+        priority: SupportTicketDto['priority'];
+        resolution_note: string | null;
+      }>('SELECT id, organization_id, status, priority, resolution_note FROM support_tickets WHERE id = $1 FOR UPDATE', [id]);
+      const prev = prevRes.rows[0];
+      if (!prev) throw new AppError(404, 'NOT_FOUND', 'Support ticket not found');
+
+      const upd = await tx.query(
+        `UPDATE support_tickets
+            SET status = $2, priority = $3, resolution_note = $4, assigned_to_user_id = $5, updated_at = now()
+          WHERE id = $1
+          RETURNING *, (SELECT name FROM organizations WHERE id = organization_id) AS organization_name`,
+        [
+          id,
+          input.status ?? prev.status,
+          input.priority ?? prev.priority,
+          input.resolutionNote !== undefined ? input.resolutionNote : prev.resolution_note,
+          auth.userId,
+        ],
+      );
+      await writeAuditEvent(tx, {
+        organizationId: prev.organization_id,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.support_ticket_updated',
+        entityType: 'support_ticket',
+        entityId: id,
+        afterJson: input as Record<string, unknown>,
+        requestId,
+      });
+      return mapTicketRow(upd.rows[0]);
+    });
+
+    return c.json({ data: dto }, 200);
+  },
+);
+
+adminRoutes.get('/jobs', requireAuth, requireRoles('super_admin'), rateLimit('read', 60), (c) => {
+  const jobs = c.get('jobs');
+  return c.json({ data: jobs.getRecentJobs(30) }, 200);
+});

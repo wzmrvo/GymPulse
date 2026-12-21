@@ -1,7 +1,14 @@
 import {
+  claimBrandAffiliationSchema,
+  updateGymProfileSchema,
   updateOrganizationSchema,
+  type BrandAffiliationDto,
+  type GymPublicProfileSettingsDto,
   type OrganizationBrandingDto,
   type OrganizationDto,
+  type OwnershipType,
+  type VerificationBadgeType,
+  type VerificationStatus,
 } from '@gympulse/shared';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../context.js';
@@ -10,6 +17,7 @@ import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
+import { slugify } from '../../lib/tokens.js';
 import { writeAuditEvent } from '../administration/index.js';
 
 export const organizationsRoutes = new Hono<AppEnv>();
@@ -36,7 +44,8 @@ const MIME_TO_EXT = {
 } as const;
 
 const ORG_SELECT_COLUMNS = `
-  id, name, slug, brand_id, owner_display_name, contact_email, contact_phone,
+  id, name, slug, brand_id, ownership_type, public_profile_enabled, profile_json,
+  verification_status, verification_badge_type, owner_display_name, contact_email, contact_phone,
   address_text, walk_in_rate_centavos, payment_methods_json, currency_code,
   default_timezone, branding_json, logo_file_id, gymrank_opt_in, gymrank_verified,
   gymrank_disqualified, policy_config_json, feature_flags_json, status, created_at, updated_at
@@ -47,6 +56,11 @@ function mapOrgRow(r: {
   name: string;
   slug: string;
   brand_id: string | null;
+  ownership_type: OwnershipType;
+  public_profile_enabled: boolean;
+  profile_json: GymPublicProfileSettingsDto | null;
+  verification_status: VerificationStatus;
+  verification_badge_type: VerificationBadgeType | null;
   owner_display_name: string;
   contact_email: string | null;
   contact_phone: string | null;
@@ -71,6 +85,11 @@ function mapOrgRow(r: {
     name: r.name,
     slug: r.slug,
     brandId: r.brand_id,
+    ownershipType: r.ownership_type ?? 'locally_owned',
+    publicProfileEnabled: Boolean(r.public_profile_enabled),
+    profile: r.profile_json ?? {},
+    verificationStatus: r.verification_status ?? 'unverified',
+    verificationBadgeType: r.verification_badge_type ?? null,
     ownerDisplayName: r.owner_display_name,
     contactEmail: r.contact_email,
     contactPhone: r.contact_phone,
@@ -249,4 +268,241 @@ organizationsRoutes.post('/logo', requireRoles('owner'), requireCsrf, rateLimit(
   });
 
   return c.json({ data: { fileId, logoUrl: `/api/v1/gymrank/logo/${orgId}` } }, 201);
+});
+
+/**
+ * Update public GYMPULSE Profile settings & ownership declaration.
+ * Never exposes private financial, member, staff, or attendance data.
+ */
+organizationsRoutes.patch('/profile', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const input = updateGymProfileSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  const updated = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const prevRes = await tx.query(
+      `SELECT ${ORG_SELECT_COLUMNS} FROM organizations WHERE id = $1 FOR UPDATE`,
+      [orgId],
+    );
+    const prev = prevRes.rows[0];
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'Organization not found');
+
+    const nextProfile = input.profile
+      ? { ...(prev.profile_json ?? {}), ...input.profile }
+      : (prev.profile_json ?? {});
+
+    const res = await tx.query(
+      `UPDATE organizations
+          SET ownership_type = $2,
+              public_profile_enabled = $3,
+              profile_json = $4::jsonb,
+              updated_at = now()
+        WHERE id = $1
+        RETURNING ${ORG_SELECT_COLUMNS}`,
+      [
+        orgId,
+        input.ownershipType ?? prev.ownership_type,
+        input.publicProfileEnabled !== undefined ? input.publicProfileEnabled : prev.public_profile_enabled,
+        JSON.stringify(nextProfile),
+      ],
+    );
+
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'organization.profile_updated',
+      entityType: 'organization',
+      entityId: orgId,
+      beforeJson: {
+        ownershipType: prev.ownership_type,
+        publicProfileEnabled: prev.public_profile_enabled,
+      },
+      afterJson: {
+        ownershipType: input.ownershipType ?? prev.ownership_type,
+        publicProfileEnabled:
+          input.publicProfileEnabled !== undefined ? input.publicProfileEnabled : prev.public_profile_enabled,
+      },
+      requestId,
+    });
+
+    return mapOrgRow(res.rows[0]);
+  });
+
+  return c.json({ data: updated }, 200);
+});
+
+organizationsRoutes.get('/brand-affiliation', requireRoles('owner', 'branch_manager'), rateLimit('read', 120), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const db = c.get('db');
+
+  const data = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const res = await tx.query<{
+      id: string;
+      organization_id: string;
+      brand_id: string;
+      brand_name: string;
+      brand_scope: BrandAffiliationDto['brandScope'];
+      is_verified_brand: boolean;
+      affiliation_type: BrandAffiliationDto['affiliationType'];
+      status: BrandAffiliationDto['status'];
+      evidence_note: string | null;
+      reviewed_by: string | null;
+      reviewed_at: Date | null;
+      created_at: Date;
+      updated_at: Date;
+    }>(
+      `SELECT oba.*, b.name AS brand_name, b.brand_scope, b.is_verified_brand
+         FROM organization_brand_affiliations oba
+         JOIN brands b ON b.id = oba.brand_id
+        WHERE oba.organization_id = $1
+        LIMIT 1`,
+      [orgId],
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      brandId: r.brand_id,
+      brandName: r.brand_name,
+      brandScope: r.brand_scope,
+      isVerifiedBrand: r.is_verified_brand,
+      affiliationType: r.affiliation_type,
+      status: r.status,
+      evidenceNote: r.evidence_note,
+      reviewedBy: r.reviewed_by,
+      reviewedAt: r.reviewed_at ? new Date(r.reviewed_at).toISOString() : null,
+      createdAt: new Date(r.created_at).toISOString(),
+      updatedAt: new Date(r.updated_at).toISOString(),
+    } satisfies BrandAffiliationDto;
+  });
+
+  return c.json({ data }, 200);
+});
+
+/**
+ * Claims or updates the organization's brand affiliation.
+ * Anti-impersonation rule: claiming an existing verified brand or franchise/licensed/corporate
+ * affiliation ALWAYS enters `pending_review` and NEVER grants cross-organization access.
+ */
+organizationsRoutes.post('/brand-affiliation', requireRoles('owner'), requireCsrf, rateLimit('write', 20), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const input = claimBrandAffiliationSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  const affiliation = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    let brandId = input.brandId ?? '';
+    let isVerifiedBrand = false;
+
+    if (brandId) {
+      const bRes = await tx.query<{ id: string; is_verified_brand: boolean }>(
+        `SELECT id, is_verified_brand FROM brands WHERE id = $1 LIMIT 1`,
+        [brandId],
+      );
+      if (!bRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Selected brand not found');
+      isVerifiedBrand = bRes.rows[0].is_verified_brand;
+    } else {
+      const baseSlug = slugify(input.newBrandName ?? 'gym-brand') || `brand-${crypto.randomUUID().slice(0, 6)}`;
+      const uniqueSlug = `${baseSlug}-${crypto.randomUUID().slice(0, 4)}`;
+      const bIns = await tx.query<{ id: string }>(
+        `INSERT INTO brands (name, slug, brand_scope, is_verified_brand, status)
+         VALUES ($1, $2, 'independent', false, 'active')
+         RETURNING id`,
+        [input.newBrandName!, uniqueSlug],
+      );
+      brandId = bIns.rows[0]!.id;
+    }
+
+    const requiresReview =
+      isVerifiedBrand ||
+      input.affiliationType === 'franchise' ||
+      input.affiliationType === 'licensed' ||
+      input.affiliationType === 'corporate_owned';
+    const nextStatus: BrandAffiliationDto['status'] = requiresReview ? 'pending_review' : 'claimed';
+
+    await tx.query(
+      `INSERT INTO organization_brand_affiliations (
+         organization_id, brand_id, affiliation_type, status, evidence_note, reviewed_by, reviewed_at, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, NULL, NULL, now())
+       ON CONFLICT (organization_id) DO UPDATE SET
+         brand_id = EXCLUDED.brand_id,
+         affiliation_type = EXCLUDED.affiliation_type,
+         status = EXCLUDED.status,
+         evidence_note = EXCLUDED.evidence_note,
+         reviewed_by = NULL,
+         reviewed_at = NULL,
+         updated_at = now()`,
+      [orgId, brandId, input.affiliationType, nextStatus, input.evidenceNote ?? null],
+    );
+
+    // Clear verified brand link until Super Admin verifies if review is required
+    if (requiresReview) {
+      await tx.query(`UPDATE organizations SET brand_id = NULL, updated_at = now() WHERE id = $1`, [orgId]);
+    } else {
+      await tx.query(`UPDATE organizations SET brand_id = $2, updated_at = now() WHERE id = $1`, [orgId, brandId]);
+    }
+
+    const outRes = await tx.query<{
+      id: string;
+      organization_id: string;
+      brand_id: string;
+      brand_name: string;
+      brand_scope: BrandAffiliationDto['brandScope'];
+      is_verified_brand: boolean;
+      affiliation_type: BrandAffiliationDto['affiliationType'];
+      status: BrandAffiliationDto['status'];
+      evidence_note: string | null;
+      reviewed_by: string | null;
+      reviewed_at: Date | null;
+      created_at: Date;
+      updated_at: Date;
+    }>(
+      `SELECT oba.*, b.name AS brand_name, b.brand_scope, b.is_verified_brand
+         FROM organization_brand_affiliations oba
+         JOIN brands b ON b.id = oba.brand_id
+        WHERE oba.organization_id = $1 LIMIT 1`,
+      [orgId],
+    );
+    const r = outRes.rows[0]!;
+
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'organization.brand_affiliation_claimed',
+      entityType: 'brand_affiliation',
+      entityId: r.id,
+      afterJson: {
+        brandId: r.brand_id,
+        brandName: r.brand_name,
+        affiliationType: r.affiliation_type,
+        status: r.status,
+      },
+      requestId,
+    });
+
+    return {
+      id: r.id,
+      organizationId: r.organization_id,
+      brandId: r.brand_id,
+      brandName: r.brand_name,
+      brandScope: r.brand_scope,
+      isVerifiedBrand: r.is_verified_brand,
+      affiliationType: r.affiliation_type,
+      status: r.status,
+      evidenceNote: r.evidence_note,
+      reviewedBy: r.reviewed_by,
+      reviewedAt: null,
+      createdAt: new Date(r.created_at).toISOString(),
+      updatedAt: new Date(r.updated_at).toISOString(),
+    } satisfies BrandAffiliationDto;
+  });
+
+  return c.json({ data: affiliation }, 200);
 });

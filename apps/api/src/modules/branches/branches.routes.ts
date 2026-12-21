@@ -4,6 +4,7 @@ import {
   createBranchRequestSchema,
   createBranchSchema,
   decideBranchRequestSchema,
+  transferBranchMembersSchema,
   updateBranchSchema,
   type BranchDto,
   type BranchRequestDto,
@@ -16,6 +17,7 @@ import { requireCsrf } from '../../middleware/csrf.js';
 import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
 import { writeAuditEvent } from '../administration/index.js';
+import { assertBranchQuota } from '../subscriptions/index.js';
 
 export const branchesRoutes = new Hono<AppEnv>();
 export const branchRequestsRoutes = new Hono<AppEnv>();
@@ -128,6 +130,7 @@ branchesRoutes.post('/', requireRoles('owner'), requireCsrf, rateLimit('write', 
   const requestId = c.get('requestId');
 
   const branch = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertBranchQuota(tx, orgId);
     const res = await tx.query(
       `INSERT INTO branches (organization_id, name, code, is_main, address_text, contact_phone, operating_hours, timezone)
        VALUES ($1, $2, $3, false, $4, $5, $6::jsonb, $7)
@@ -276,6 +279,69 @@ branchesRoutes.patch('/:id', requireRoles('owner', 'branch_manager'), requireCsr
   });
 
   return c.json({ data: updated }, 200);
+});
+
+/**
+ * Transfer members' home_branch_id between branches within the SAME organization.
+ * Strictly preserves historical attendance_sessions.branch_id and member_payments.branch_id attribution.
+ */
+branchesRoutes.post('/:id/transfer-members', requireRoles('owner'), requireCsrf, rateLimit('write', 20), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const sourceBranchId = c.req.param('id');
+  const input = transferBranchMembersSchema.parse(await c.req.json());
+  if (sourceBranchId === input.targetBranchId) {
+    throw new AppError(400, 'INVALID_TRANSFER', 'Source and target branches must be different');
+  }
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  const transferredCount = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const checkRes = await tx.query<{ id: string }>(
+      `SELECT id FROM branches WHERE organization_id = $1 AND id = ANY($2::uuid[])`,
+      [orgId, [sourceBranchId, input.targetBranchId]],
+    );
+    if (checkRes.rows.length !== 2) {
+      throw new AppError(404, 'NOT_FOUND', 'Both source and target branches must belong to your organization');
+    }
+
+    const upd =
+      input.memberIds && input.memberIds.length > 0
+        ? await tx.query<{ id: string }>(
+            `UPDATE members
+                SET home_branch_id = $3, updated_by = $4, updated_at = now()
+              WHERE organization_id = $1 AND home_branch_id = $2 AND id = ANY($5::uuid[])
+              RETURNING id`,
+            [orgId, sourceBranchId, input.targetBranchId, auth.userId, input.memberIds],
+          )
+        : await tx.query<{ id: string }>(
+            `UPDATE members
+                SET home_branch_id = $3, updated_by = $4, updated_at = now()
+              WHERE organization_id = $1 AND home_branch_id = $2
+              RETURNING id`,
+            [orgId, sourceBranchId, input.targetBranchId, auth.userId],
+          );
+
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      branchId: input.targetBranchId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'branch.members_transferred',
+      entityType: 'branch',
+      entityId: sourceBranchId,
+      reason: input.reason,
+      afterJson: {
+        sourceBranchId,
+        targetBranchId: input.targetBranchId,
+        transferredCount: upd.rows.length,
+      },
+      requestId,
+    });
+    return upd.rows.length;
+  });
+
+  return c.json({ data: { sourceBranchId, targetBranchId: input.targetBranchId, transferredCount } }, 200);
 });
 
 branchesRoutes.post('/:id/kiosk-token/rotate', requireRoles('owner', 'branch_manager'), requireCsrf, rateLimit('write', 20), async (c) => {

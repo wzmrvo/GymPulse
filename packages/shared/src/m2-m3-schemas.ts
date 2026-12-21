@@ -289,7 +289,7 @@ export const adminAuditQuerySchema = z.object({
 
 export const gymrankQuerySchema = z.object({
   period: z.enum(['daily', 'weekly', 'monthly', 'yearly']).default('monthly'),
-  category: z.enum(['visits', 'unique_members', 'engagement']).default('visits'),
+  category: z.enum(['visits', 'unique_members', 'engagement', 'consistency']).default('visits'),
 });
 
 export const adminGymRankUpdateSchema = z
@@ -329,3 +329,418 @@ export const kioskCheckOutSchema = z
     gymId: z.string().trim().min(2).max(40),
   })
   .strict();
+
+// ============================================================================
+// M5 Schemas — Relationships, Analytics, GymRank Config, CMS, Billing, Support
+// ============================================================================
+
+export const reportingScopeSchema = z.enum([
+  'attendance_aggregate',
+  'member_counts',
+  'finance_summary',
+  'kpis',
+]);
+
+export const createRelationshipSchema = z
+  .object({
+    childOrgSlug: z.string().trim().min(2).max(120),
+    relationshipType: z.enum([
+      'brand_affiliation',
+      'franchise',
+      'company_owned',
+      'independent_franchise',
+      'management',
+      'reporting',
+    ]),
+    notes: z.string().trim().max(400).nullable().optional(),
+  })
+  .strict();
+
+export const updateReportingPermissionSchema = z
+  .object({
+    allowedScopes: z.array(reportingScopeSchema).max(4),
+    status: z.enum(['active', 'revoked']).default('active'),
+  })
+  .strict();
+
+export const analyticsQuerySchema = z.object({
+  period: z.enum(['daily', 'weekly', 'monthly', 'yearly']).default('monthly'),
+  branchId: z.string().uuid().optional(),
+  branchIds: z.string().trim().max(500).optional(),
+});
+
+export const updateGymRankConfigSchema = z
+  .object({
+    weights: z
+      .object({
+        visits: z.number().min(0).max(1),
+        unique_members: z.number().min(0).max(1),
+        engagement: z.number().min(0).max(1),
+        consistency: z.number().min(0).max(1),
+      })
+      .strict()
+      .optional(),
+    minValidVisits: z.number().int().min(0).max(100_000).optional(),
+    minActiveMembers: z.number().int().min(0).max(100_000).optional(),
+    tieBreakerOrder: z
+      .array(z.enum(['valid_visits', 'unique_visitors', 'consistency_pct', 'name']))
+      .min(1)
+      .max(4)
+      .optional(),
+    requireVerifiedOnly: z.boolean().optional(),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const upsertGuideSchema = z
+  .object({
+    slug: z
+      .string()
+      .trim()
+      .min(3)
+      .max(80)
+      .regex(/^[a-z0-9-]+$/, 'Slug must be lowercase letters, numbers, or dashes'),
+    kind: z.enum(['tutorial', 'recommendation', 'operational_alert', 'faq', 'troubleshooting']),
+    moduleKey: z.string().trim().min(2).max(40).default('general'),
+    title: z.string().trim().min(3).max(160),
+    summary: z.string().trim().min(5).max(800),
+    steps: z.array(z.string().trim().min(2).max(400)).max(20).default([]),
+    videoPlaceholderLabel: z.string().trim().max(240).nullable().optional(),
+    sortOrder: z.number().int().min(0).max(1000).default(100),
+    isPublished: z.boolean().default(true),
+  })
+  .strict();
+
+export const upsertSubscriptionPlanSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .min(2)
+      .max(32)
+      .regex(/^[a-z0-9_-]+$/),
+    name: z.string().trim().min(2).max(80),
+    description: z.string().trim().max(400).nullable().optional(),
+    monthlyPriceCentavos: z.number().int().min(0).max(500_000_000).nullable().optional(),
+    annualPriceCentavos: z.number().int().min(0).max(5_000_000_000).nullable().optional(),
+    additionalBranchPriceCentavos: z.number().int().min(0).max(500_000_000).nullable().optional(),
+    currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    maxBranches: z.number().int().min(1).max(10_000).nullable().optional(),
+    maxStaff: z.number().int().min(1).max(100_000).nullable().optional(),
+    maxStorageMb: z.number().int().min(10).max(10_000_000).nullable().optional(),
+    maxMembers: z.number().int().min(1).max(10_000_000).nullable().optional(),
+    analyticsTier: z.enum(['basic', 'standard', 'advanced', 'enterprise']).default('standard'),
+    supportLevel: z.enum(['community', 'standard', 'priority', 'dedicated']).default('standard'),
+    grandfatherExisting: z.boolean().default(true),
+    entitlements: z.record(z.string().trim().min(1).max(64), z.boolean()).default({}),
+    trialDays: z.number().int().min(0).max(365).default(30),
+    status: z.enum(['active', 'archived']).default('active'),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const assignOrgSubscriptionSchema = z
+  .object({
+    planId: z.string().uuid(),
+    status: z.enum(['trialing', 'active', 'grace', 'past_due', 'expired', 'cancelled']),
+    billingPeriod: z.enum(['monthly', 'annual']).default('monthly'),
+    autoRenew: z.boolean().default(false),
+    periodDays: z.number().int().min(1).max(3650).optional(),
+    graceDays: z.number().int().min(0).max(90).optional(),
+    overrideQuotas: z
+      .record(
+        z.enum(['maxBranches', 'maxStaff', 'maxStorageMb', 'maxMembers']),
+        z.number().int().min(1).nullable(),
+      )
+      .optional(),
+    overrideEntitlements: z.record(z.string().trim().min(1).max(64), z.boolean()).optional(),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const recordSubscriptionBillingSchema = z
+  .object({
+    recordType: z.enum(['invoice', 'payment', 'credit', 'failed_payment', 'adjustment']),
+    amountCentavos: z.number().int(),
+    currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    status: z.enum(['pending', 'paid', 'failed', 'voided']).default('pending'),
+    externalRef: z.string().trim().max(120).nullable().optional(),
+    notes: z.string().trim().max(400).nullable().optional(),
+  })
+  .strict();
+
+export const createDeletionRequestSchema = z
+  .object({
+    organizationId: z.string().uuid().nullable().optional(),
+    targetType: z.enum([
+      'safe_temp_files',
+      'orphaned_files',
+      'expired_exports',
+      'protected_ledger_blocked',
+    ]),
+    reason: z.string().trim().min(10, 'Deletion reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const decideDeletionRequestSchema = z
+  .object({
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const createSupportTicketSchema = z
+  .object({
+    branchId: z.string().uuid().nullable().optional(),
+    subject: z.string().trim().min(4).max(160),
+    category: z.string().trim().min(2).max(40).default('general'),
+    priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
+    description: z.string().trim().min(10).max(2000),
+  })
+  .strict();
+
+export const updateSupportTicketSchema = z
+  .object({
+    status: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional(),
+    priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+    resolutionNote: z.string().trim().max(1000).nullable().optional(),
+  })
+  .strict();
+
+// ============================================================================
+// M6 Schemas — Super Admin Control Plane
+// ============================================================================
+
+export const updatePlatformConfigSchema = z
+  .object({
+    value: z.record(z.string(), z.unknown()),
+    effectiveFrom: z.string().datetime().optional(),
+    expectedVersion: z.number().int().min(1).optional(),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const rollbackPlatformConfigSchema = z
+  .object({
+    targetVersion: z.number().int().min(1),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+    reauthPassword: z.string().min(8, 'Password confirmation is required').max(200),
+  })
+  .strict();
+
+export const assignAdminRoleSchema = z
+  .object({
+    userId: z.string().uuid(),
+    roleCode: z.enum(['platform_owner', 'ops_admin', 'billing_admin', 'support_admin', 'security_auditor']),
+    reason: z.string().trim().min(10).max(500),
+    reauthPassword: z.string().min(8).max(200),
+  })
+  .strict();
+
+export const revokeAdminRoleSchema = z
+  .object({
+    reason: z.string().trim().min(10).max(500),
+    reauthPassword: z.string().min(8).max(200),
+  })
+  .strict();
+
+export const upsertSubscriptionAddonSchema = z
+  .object({
+    code: z.string().trim().min(2).max(40).regex(/^[a-z0-9_-]+$/),
+    name: z.string().trim().min(2).max(80),
+    addonType: z.enum(['extra_branch', 'extra_storage_mb', 'extra_staff', 'integration', 'support']),
+    unitQuantity: z.number().int().min(1).max(100_000).default(1),
+    monthlyPriceCentavos: z.number().int().min(0).max(500_000_000).nullable().optional(),
+    currencyCode: z.string().trim().length(3).transform((v) => v.toUpperCase()).default('PHP'),
+    status: z.enum(['active', 'archived']).default('active'),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const upsertSubscriptionDiscountSchema = z
+  .object({
+    code: z.string().trim().min(2).max(40).regex(/^[A-Z0-9_-]+$/),
+    name: z.string().trim().min(2).max(80),
+    discountType: z.enum(['percent', 'fixed_centavos']),
+    valueAmount: z.number().int().min(0).max(500_000_000),
+    maxRedemptions: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    validFrom: z.string().datetime().nullable().optional(),
+    validUntil: z.string().datetime().nullable().optional(),
+    status: z.enum(['active', 'archived']).default('active'),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const grantOrgAddonSchema = z
+  .object({
+    addonId: z.string().uuid(),
+    quantity: z.number().int().min(1).max(1000).default(1),
+    expiresAt: z.string().datetime().nullable().optional(),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const createLegalHoldSchema = z
+  .object({
+    organizationId: z.string().uuid(),
+    scope: z.string().trim().min(2).max(60).default('all_records'),
+    reason: z.string().trim().min(10, 'Legal hold reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const releaseLegalHoldSchema = z
+  .object({
+    reason: z.string().trim().min(10).max(500),
+    reauthPassword: z.string().min(8).max(200),
+  })
+  .strict();
+
+export const executeDeletionSchema = z
+  .object({
+    reason: z.string().trim().min(10).max(500),
+    typedConfirmation: z.literal('PERMANENTLY DELETE'),
+    reauthPassword: z.string().min(8, 'Password confirmation is required').max(200),
+  })
+  .strict();
+
+export const createBackupRecordSchema = z
+  .object({
+    backupType: z.enum(['database', 'object_storage_policy']).default('database'),
+    note: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const createRestoreOperationSchema = z
+  .object({
+    targetScope: z.string().trim().min(2).max(80).default('isolated_verification_check'),
+    mode: z.enum(['dry_run_test', 'planned_restore']).default('dry_run_test'),
+    recoveryPlan: z.string().trim().min(10, 'Recovery plan must be at least 10 characters').max(800),
+    reauthPassword: z.string().min(8).max(200),
+  })
+  .strict();
+
+export const updateIntegrationConfigSchema = z
+  .object({
+    status: z.enum(['configured', 'connected', 'operational', 'degraded', 'disconnected', 'not_implemented']),
+    settings: z.record(z.string(), z.unknown()).optional(),
+    reason: z.string().trim().min(10).max(500),
+  })
+  .strict();
+
+export const createGymRankDisputeSchema = z
+  .object({
+    period: z.enum(['daily', 'weekly', 'monthly', 'yearly']).default('monthly'),
+    reason: z.string().trim().min(10, 'Please explain the dispute in at least 10 characters').max(800),
+  })
+  .strict();
+
+export const resolveGymRankDisputeSchema = z
+  .object({
+    status: z.enum(['under_review', 'resolved', 'dismissed']),
+    resolutionNote: z.string().trim().min(5).max(800),
+  })
+  .strict();
+
+// ============================================================================
+// M7 Schemas — Ownership, Brands, Public Profiles, Verification & Transfers
+// ============================================================================
+
+export const updateGymProfileSchema = z
+  .object({
+    ownershipType: z.enum(['locally_owned', 'company_owned']).optional(),
+    publicProfileEnabled: z.boolean().optional(),
+    profile: z
+      .object({
+        description: z.string().trim().max(1500).nullable().optional(),
+        category: z.string().trim().max(80).nullable().optional(),
+        operatingHours: z.string().trim().max(300).nullable().optional(),
+        facilities: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+        services: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+        publicContact: z.string().trim().max(160).nullable().optional(),
+        showPublicPlans: z.boolean().optional(),
+        publicAnnouncements: z.string().trim().max(800).nullable().optional(),
+        coverUrl: z.string().trim().max(400).nullable().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const upsertBrandSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    description: z.string().trim().max(800).nullable().optional(),
+    websiteUrl: z.string().trim().max(300).nullable().optional(),
+    brandScope: z.enum(['independent', 'local', 'national', 'international']).default('independent'),
+    verifiedOwnerOrgId: z.string().uuid().nullable().optional(),
+    isVerifiedBrand: z.boolean().default(false),
+    status: z.enum(['active', 'archived']).default('active'),
+  })
+  .strict();
+
+export const claimBrandAffiliationSchema = z
+  .object({
+    brandId: z.string().uuid().optional(),
+    newBrandName: z.string().trim().min(2).max(120).optional(),
+    affiliationType: z.enum(['independent', 'local_brand', 'franchise', 'licensed', 'corporate_owned']),
+    evidenceNote: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.brandId) || Boolean(v.newBrandName), {
+    message: 'Select an existing brand or provide a new brand name',
+  });
+
+export const reviewBrandAffiliationSchema = z
+  .object({
+    status: z.enum(['verified', 'rejected', 'revoked']),
+    reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const submitVerificationSchema = z
+  .object({
+    claimedOwnershipType: z.enum(['locally_owned', 'company_owned']),
+    claimedBrandId: z.string().uuid().nullable().optional(),
+    claimedAffiliationType: z.enum(['independent', 'local_brand', 'franchise', 'licensed', 'corporate_owned']),
+    requestedBadgeType: z.enum([
+      'verified_independent_gym',
+      'verified_branded_gym',
+      'verified_franchise_location',
+      'verified_corporate_location',
+    ]),
+    businessLegalName: z.string().trim().min(2).max(160),
+    businessAddress: z.string().trim().min(5).max(400),
+    evidenceSummary: z.string().trim().min(10).max(1000),
+    evidenceFileIds: z.array(z.string().uuid()).max(10).default([]),
+  })
+  .strict();
+
+export const decideVerificationSchema = z
+  .object({
+    status: z.enum(['info_required', 'verified', 'rejected', 'suspended', 'revoked']),
+    badgeType: z
+      .enum([
+        'verified_independent_gym',
+        'verified_branded_gym',
+        'verified_franchise_location',
+        'verified_corporate_location',
+      ])
+      .optional(),
+    verifyAffiliation: z.boolean().default(true),
+    reviewerNotes: z.string().trim().max(1000).nullable().optional(),
+    reason: z.string().trim().min(10, 'Decision reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const transferBranchMembersSchema = z
+  .object({
+    targetBranchId: z.string().uuid(),
+    memberIds: z.array(z.string().uuid()).max(200).optional(),
+    reason: z.string().trim().min(10, 'Transfer reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
+export const publicGymDirectoryQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  city: z.string().trim().max(80).optional(),
+  verifiedOnly: z.coerce.boolean().default(false),
+});

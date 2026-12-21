@@ -1,9 +1,13 @@
 import type { BranchDto } from '@gympulse/shared';
 import {
   Activity,
+  BarChart3,
   Building2,
   CreditCard,
+  DatabaseBackup,
   GitBranch,
+  GitMerge,
+  HardDrive,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -13,8 +17,10 @@ import {
   ScrollText,
   Search,
   Server,
+  Settings2,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Tags,
   Trophy,
   UserCog,
@@ -129,7 +135,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <nav className="nav-list" aria-label="Main navigation">
           {isSuperAdmin ? (
             <>
-              <div className="nav-section-label">Platform</div>
+              <div className="nav-section-label">Control Plane</div>
               <NavLink to="/" end className="nav-link" onClick={() => setMenuOpen(false)}>
                 <LayoutDashboard size={17} aria-hidden="true" />
                 <span>Overview</span>
@@ -138,11 +144,40 @@ export function Layout({ children }: { children: ReactNode }) {
                 <Building2 size={17} aria-hidden="true" />
                 <span>Organizations</span>
               </NavLink>
+              <NavLink to="/admin/brands-verification" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <ShieldCheck size={17} aria-hidden="true" />
+                <span>Brands & Verified</span>
+              </NavLink>
+              <NavLink to="/admin/config-center" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Settings2 size={17} aria-hidden="true" />
+                <span>Config Engine</span>
+              </NavLink>
+              <NavLink to="/admin/analytics" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <BarChart3 size={17} aria-hidden="true" />
+                <span>BI & Integrations</span>
+              </NavLink>
+              <div className="nav-section-label">Monetization & Storage</div>
+              <NavLink to="/admin/subscriptions" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <CreditCard size={17} aria-hidden="true" />
+                <span>Subscriptions</span>
+              </NavLink>
+              <NavLink to="/admin/storage" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <HardDrive size={17} aria-hidden="true" />
+                <span>Storage & Deletion</span>
+              </NavLink>
+              <NavLink to="/admin/backups" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <DatabaseBackup size={17} aria-hidden="true" />
+                <span>Backups & Recovery</span>
+              </NavLink>
+              <div className="nav-section-label">Governance & Security</div>
+              <NavLink to="/admin/config" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Sliders size={17} aria-hidden="true" />
+                <span>Rank / Roles / Support</span>
+              </NavLink>
               <NavLink to="/admin/system" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <Server size={17} aria-hidden="true" />
                 <span>System & RLS</span>
               </NavLink>
-              <div className="nav-section-label">Security & Audit</div>
               <NavLink to="/admin/audit-logs" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <ScrollText size={17} aria-hidden="true" />
                 <span>Platform Audit</span>
@@ -175,6 +210,12 @@ export function Layout({ children }: { children: ReactNode }) {
                 <CreditCard size={17} aria-hidden="true" />
                 <span>Payments & Finance</span>
               </NavLink>
+              {isManagerOrOwner && (
+                <NavLink to="/analytics" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <BarChart3 size={17} aria-hidden="true" />
+                  <span>Insights</span>
+                </NavLink>
+              )}
               <NavLink to="/gymrank" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <Trophy size={17} aria-hidden="true" />
                 <span>GymRank</span>
@@ -201,6 +242,18 @@ export function Layout({ children }: { children: ReactNode }) {
                 <Building2 size={17} aria-hidden="true" />
                 <span>Gym Profile</span>
               </NavLink>
+              {isOwner && (
+                <NavLink to="/relationships" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <GitMerge size={17} aria-hidden="true" />
+                  <span>Franchise</span>
+                </NavLink>
+              )}
+              {isManagerOrOwner && (
+                <NavLink to="/subscription" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <CreditCard size={17} aria-hidden="true" />
+                  <span>Subscription</span>
+                </NavLink>
+              )}
               {isManagerOrOwner && (
                 <NavLink to="/audit-logs" className="nav-link" onClick={() => setMenuOpen(false)}>
                   <ScrollText size={17} aria-hidden="true" />

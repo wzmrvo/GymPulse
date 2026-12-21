@@ -1,4 +1,5 @@
 import {
+  addCalendarDays,
   computeFinanceSummary,
   createAdjustmentSchema,
   createExpenseSchema,
@@ -8,6 +9,7 @@ import {
   getLocalDateInTimezone,
   RECEIPT_DISCLAIMER,
   type CursorPage,
+  type FinancePeriodReportDto,
   type FinanceSummaryDto,
   type MemberPaymentDto,
   type MemberRefundDto,
@@ -743,4 +745,98 @@ financeRoutes.get('/summary', requireRoles('owner', 'branch_manager'), rateLimit
   });
 
   return c.json({ data: summary }, 200);
+});
+
+/**
+ * Period & Branch Financial Report with Outstanding Pending Balances.
+ */
+financeRoutes.get('/reports', requireRoles('owner', 'branch_manager'), rateLimit('read', 120), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const periodRaw = c.req.query('period') ?? 'monthly';
+  const period: 'daily' | 'monthly' | 'yearly' =
+    periodRaw === 'daily' || periodRaw === 'yearly' ? periodRaw : 'monthly';
+  const branchId = c.req.query('branchId');
+  if (branchId) assertBranchScope(auth, branchId);
+
+  const tz = auth.defaultTimezone ?? 'Asia/Manila';
+  const currencyCode = auth.currencyCode ?? 'PHP';
+  const toDate = getLocalDateInTimezone(new Date(), tz);
+  const fromDate =
+    period === 'daily'
+      ? toDate
+      : period === 'yearly'
+        ? addCalendarDays(toDate, -364)
+        : addCalendarDays(toDate, -29);
+  const db = c.get('db');
+
+  const report = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const summary = await calculateFinanceSummary(tx, orgId, {
+      currencyCode,
+      tz,
+      branchId: branchId || undefined,
+      allowedBranchIds: auth.allBranches ? undefined : auth.allowedBranchIds,
+      fromDate,
+      toDate,
+    });
+
+    const pParams: unknown[] = [orgId];
+    let pBrSql = '';
+    if (branchId) {
+      pParams.push(branchId);
+      pBrSql = ` AND branch_id = $${pParams.length}`;
+    } else if (!auth.allBranches) {
+      pParams.push(auth.allowedBranchIds);
+      pBrSql = ` AND branch_id = ANY($${pParams.length}::uuid[])`;
+    }
+    const pendingRes = await tx.query<{ total: string; cnt: string }>(
+      `SELECT COALESCE(sum(amount_centavos), 0)::text AS total, count(*)::text AS cnt
+         FROM member_payments
+        WHERE organization_id = $1 AND status = 'pending'${pBrSql}`,
+      pParams,
+    );
+
+    const brListRes = await tx.query<{ id: string; name: string }>(
+      branchId
+        ? `SELECT id, name FROM branches WHERE organization_id = $1 AND id = $2`
+        : !auth.allBranches
+          ? `SELECT id, name FROM branches WHERE organization_id = $1 AND id = ANY($2::uuid[]) ORDER BY is_main DESC, name ASC`
+          : `SELECT id, name FROM branches WHERE organization_id = $1 AND status = 'active' ORDER BY is_main DESC, name ASC`,
+      branchId ? [orgId, branchId] : !auth.allBranches ? [orgId, auth.allowedBranchIds] : [orgId],
+    );
+
+    const byBranch = [];
+    for (const br of brListRes.rows) {
+      const bf = await calculateFinanceSummary(tx, orgId, {
+        currencyCode,
+        tz,
+        branchId: br.id,
+        fromDate,
+        toDate,
+      });
+      byBranch.push({
+        branchId: br.id,
+        branchName: br.name,
+        grossRevenueCentavos: bf.grossRevenueCentavos,
+        refundsCentavos: bf.refundsCentavos,
+        netRevenueCentavos: bf.netRevenueCentavos,
+        operatingExpensesCentavos: bf.operatingExpensesCentavos,
+        operatingProfitCentavos: bf.operatingProfitCentavos,
+      });
+    }
+
+    const dto: FinancePeriodReportDto = {
+      period,
+      fromDate,
+      toDate,
+      currencyCode,
+      summary,
+      outstandingPendingCentavos: Number(pendingRes.rows[0]?.total ?? '0'),
+      outstandingPendingCount: Number(pendingRes.rows[0]?.cnt ?? '0'),
+      byBranch,
+    };
+    return dto;
+  });
+
+  return c.json({ data: report }, 200);
 });

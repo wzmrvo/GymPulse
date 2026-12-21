@@ -252,12 +252,24 @@ export interface DashboardSummaryDto {
   };
 }
 
+export type HelpGuideKind =
+  | 'tutorial'
+  | 'recommendation'
+  | 'operational_alert'
+  | 'faq'
+  | 'troubleshooting';
+
 export interface HelpGuideDto {
   id: string;
-  kind: 'tutorial' | 'recommendation' | 'operational_alert';
+  slug?: string;
+  kind: HelpGuideKind;
+  moduleKey?: string;
   title: string;
   summary: string;
   steps?: string[];
+  videoPlaceholderLabel?: string | null;
+  sortOrder?: number;
+  isPublished?: boolean;
   appVersion: string;
 }
 
@@ -274,12 +286,23 @@ export interface AdminOverviewDto {
   todayPlatformSessions: number;
   totalFilesCount: number;
   totalStorageBytes: number;
+  subscriptionCounts: {
+    active: number;
+    trialing: number;
+    graceOrPastDue: number;
+    expiredOrCancelled: number;
+  };
+  openSupportTickets: number;
+  pendingDeletionRequests: number;
   recentPlatformAudits: AuditLogDto[];
   runtime: {
     env: string;
     brandName: string;
     storageDriver: string;
     smsDriver: string;
+    emailDriver: string;
+    paymentDriver: string;
+    jobRunner: string;
   };
 }
 
@@ -339,7 +362,23 @@ export interface MemberProfileDto {
 }
 
 export type GymRankPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
-export type GymRankCategory = 'visits' | 'unique_members' | 'engagement';
+export type GymRankCategory = 'visits' | 'unique_members' | 'engagement' | 'consistency';
+
+export interface GymRankConfigDto {
+  configKey: string;
+  weights: {
+    visits: number;
+    unique_members: number;
+    engagement: number;
+    consistency: number;
+  };
+  minValidVisits: number;
+  minActiveMembers: number;
+  tieBreakerOrder: string[];
+  requireVerifiedOnly: boolean;
+  isProposedDefault: boolean;
+  updatedAt: string;
+}
 
 export interface GymRankEntryDto {
   rank: number;
@@ -353,6 +392,8 @@ export interface GymRankEntryDto {
   validVisits: number;
   activeMemberships: number;
   engagementPct: number;
+  consistencyPct: number;
+  compositeScore: number;
   isCurrentOrg: boolean;
 }
 
@@ -362,6 +403,7 @@ export interface GymRankLeaderboardDto {
   since: string;
   totalParticipatingGyms: number;
   currentOrgEntry: GymRankEntryDto | null;
+  config?: GymRankConfigDto;
   entries: GymRankEntryDto[];
 }
 
@@ -409,4 +451,612 @@ export interface KioskCheckOutResultDto {
   checkInAt: string;
   checkOutAt: string;
   durationMinutes: number | null;
+}
+
+// ============================================================================
+// M5 — Relationships, Analytics, Subscriptions, Storage/Deletion, Support
+// ============================================================================
+
+export type RelationshipType =
+  | 'brand_affiliation'
+  | 'franchise'
+  | 'company_owned'
+  | 'independent_franchise'
+  | 'management'
+  | 'reporting';
+
+export type ReportingScope =
+  | 'attendance_aggregate'
+  | 'member_counts'
+  | 'finance_summary'
+  | 'kpis';
+
+export interface OrganizationRelationshipDto {
+  id: string;
+  parentOrgId: string;
+  parentOrgName: string;
+  parentOrgSlug: string;
+  childOrgId: string;
+  childOrgName: string;
+  childOrgSlug: string;
+  relationshipType: RelationshipType;
+  status: 'pending' | 'active' | 'revoked';
+  direction: 'parent' | 'child';
+  notes: string | null;
+  permissionStatus: 'active' | 'revoked' | null;
+  allowedScopes: ReportingScope[];
+  approvedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface ParentChildAggregateReportDto {
+  relationshipId: string;
+  childOrgId: string;
+  childOrgName: string;
+  fromDate: string;
+  toDate: string;
+  currencyCode: string;
+  allowedScopes: ReportingScope[];
+  activeMembers: number | null;
+  uniqueVisitors: number | null;
+  validVisits: number | null;
+  grossRevenueCentavos: number | null;
+  refundsCentavos: number | null;
+  netRevenueCentavos: number | null;
+  operatingExpensesCentavos: number | null;
+  operatingProfitCentavos: number | null;
+}
+
+export type AnalyticsPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface BusinessAnalyticsDto {
+  period: AnalyticsPeriod;
+  fromDate: string;
+  toDate: string;
+  currencyCode: string;
+  members: {
+    totalRegistered: number;
+    newInPeriod: number;
+    active: number;
+    expired: number;
+    inactive: number;
+    renewalsInPeriod: number;
+    retentionPct: number;
+  };
+  attendance: {
+    uniqueVisitors: number;
+    totalSessions: number;
+    avgDailyVisitors: number;
+    peakDayOfWeek: string | null;
+    peakHour: number | null;
+    consistencyPct: number;
+    byBranch: Array<{
+      branchId: string;
+      branchName: string;
+      uniqueVisitors: number;
+      totalSessions: number;
+    }>;
+  };
+  finance: FinanceSummaryDto & {
+    outstandingPendingCentavos: number;
+    outstandingPendingCount: number;
+    revenuePerActiveMemberCentavos: number;
+    byBranch: Array<{
+      branchId: string;
+      branchName: string;
+      grossRevenueCentavos: number;
+      refundsCentavos: number;
+      netRevenueCentavos: number;
+      operatingExpensesCentavos: number;
+      operatingProfitCentavos: number;
+    }>;
+  };
+  packagePopularity: Array<{
+    planId: string;
+    planName: string;
+    durationType: PlanDurationType;
+    activeCount: number;
+    totalAssigned: number;
+  }>;
+  alerts: OperationalAlertDto[];
+}
+
+export interface FinancePeriodReportDto {
+  period: 'daily' | 'monthly' | 'yearly';
+  fromDate: string;
+  toDate: string;
+  currencyCode: string;
+  summary: FinanceSummaryDto;
+  outstandingPendingCentavos: number;
+  outstandingPendingCount: number;
+  byBranch: Array<{
+    branchId: string;
+    branchName: string;
+    grossRevenueCentavos: number;
+    refundsCentavos: number;
+    netRevenueCentavos: number;
+    operatingExpensesCentavos: number;
+    operatingProfitCentavos: number;
+  }>;
+}
+
+export type SubscriptionStatus =
+  | 'trialing'
+  | 'active'
+  | 'grace'
+  | 'past_due'
+  | 'expired'
+  | 'cancelled';
+
+export interface SubscriptionPlanDto {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  monthlyPriceCentavos: number | null;
+  annualPriceCentavos: number | null;
+  currencyCode: string;
+  maxBranches: number | null;
+  maxStaff: number | null;
+  maxStorageMb: number | null;
+  maxMembers: number | null;
+  additionalBranchPriceCentavos: number | null;
+  analyticsTier: string;
+  supportLevel: string;
+  grandfatherExisting: boolean;
+  entitlements: Record<string, boolean>;
+  trialDays: number;
+  isProposedDefault: boolean;
+  status: RecordStatus;
+  updatedAt: string;
+}
+
+export interface SubscriptionBillingRecordDto {
+  id: string;
+  organizationId: string;
+  subscriptionId: string;
+  recordType: 'invoice' | 'payment' | 'credit' | 'failed_payment' | 'adjustment';
+  amountCentavos: number;
+  currencyCode: string;
+  status: 'pending' | 'paid' | 'failed' | 'voided';
+  providerName: string;
+  externalRef: string | null;
+  notes: string | null;
+  recordedAt: string;
+}
+
+export interface QuotaUsageDto {
+  branches: { used: number; limit: number | null };
+  staff: { used: number; limit: number | null };
+  members: { used: number; limit: number | null };
+  storageMb: { used: number; limit: number | null };
+  storageAlertLevel: 'ok' | 'warning' | 'critical';
+}
+
+export interface OrganizationSubscriptionDto {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  plan: SubscriptionPlanDto;
+  status: SubscriptionStatus;
+  billingPeriod: 'monthly' | 'annual';
+  trialEndsAt: string | null;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  graceEndsAt: string | null;
+  autoRenew: boolean;
+  overrideQuotas: Record<string, number | null>;
+  overrideEntitlements: Record<string, boolean>;
+  effectiveEntitlements: Record<string, boolean>;
+  usage: QuotaUsageDto;
+  billingRecords: SubscriptionBillingRecordDto[];
+  updatedAt: string;
+}
+
+export interface StorageBreakdownRowDto {
+  organizationId: string;
+  organizationName: string;
+  branchId: string | null;
+  branchName: string | null;
+  entityType: string;
+  fileCount: number;
+  totalBytes: number;
+  reclaimableSafeTempBytes: number;
+}
+
+export type DeletionTargetType =
+  | 'safe_temp_files'
+  | 'orphaned_files'
+  | 'expired_exports'
+  | 'protected_ledger_blocked';
+
+export interface DeletionRequestDto {
+  id: string;
+  organizationId: string | null;
+  organizationName: string | null;
+  targetType: DeletionTargetType;
+  dataCategory: string;
+  status: 'identified' | 'analyzed' | 'approved' | 'executed' | 'rejected' | 'blocked_retention';
+  candidateCount: number;
+  reclaimableBytes: number;
+  retentionCheck: Record<string, unknown>;
+  impactAssessment: Record<string, unknown>;
+  verification: Record<string, unknown> | null;
+  jobId: string | null;
+  reason: string;
+  requestedBy: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  executedBy: string | null;
+  executedAt: string | null;
+  createdAt: string;
+}
+
+export interface SupportTicketDto {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  branchId: string | null;
+  createdByUserId: string;
+  subject: string;
+  category: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  description: string;
+  resolutionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================================================
+// M6 — Super Admin Control Plane DTOs
+// ============================================================================
+
+export interface PlatformConfigDto {
+  configKey: string;
+  category: string;
+  description: string | null;
+  value: Record<string, unknown>;
+  version: number;
+  effectiveFrom: string;
+  isProposedDefault: boolean;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface PlatformConfigVersionDto {
+  id: string;
+  configKey: string;
+  version: number;
+  value: Record<string, unknown>;
+  effectiveFrom: string;
+  reason: string;
+  changedBy: string | null;
+  createdAt: string;
+}
+
+export interface AdminRoleDto {
+  code: string;
+  name: string;
+  description: string | null;
+  permissions: string[];
+  isSystem: boolean;
+}
+
+export interface AdminUserRoleDto {
+  userId: string;
+  email: string;
+  fullName: string;
+  roles: string[];
+  effectivePermissions: string[];
+}
+
+export interface SubscriptionAddonDto {
+  id: string;
+  code: string;
+  name: string;
+  addonType: 'extra_branch' | 'extra_storage_mb' | 'extra_staff' | 'integration' | 'support';
+  unitQuantity: number;
+  monthlyPriceCentavos: number | null;
+  currencyCode: string;
+  isProposedDefault: boolean;
+  status: RecordStatus;
+}
+
+export interface SubscriptionDiscountDto {
+  id: string;
+  code: string;
+  name: string;
+  discountType: 'percent' | 'fixed_centavos';
+  valueAmount: number;
+  maxRedemptions: number | null;
+  redemptionCount: number;
+  validFrom: string | null;
+  validUntil: string | null;
+  status: RecordStatus;
+}
+
+export interface LegalHoldDto {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  scope: string;
+  reason: string;
+  status: 'active' | 'released';
+  placedBy: string | null;
+  releasedBy: string | null;
+  releasedAt: string | null;
+  createdAt: string;
+}
+
+export interface StorageHealthDto {
+  databaseSizeBytes: number;
+  objectStorageBytes: number;
+  backupStorageBytes: number;
+  reclaimableSafeTempBytes: number;
+  thresholds: {
+    warningPct: number;
+    criticalPct: number;
+    blockUploadsOnCritical: boolean;
+    tempFileRetentionDays: number;
+  };
+  orgUsage: Array<{
+    organizationId: string;
+    organizationName: string;
+    usedBytes: number;
+    limitMb: number | null;
+    usagePct: number | null;
+    alertLevel: 'ok' | 'warning' | 'critical';
+  }>;
+}
+
+export interface BackupRecordDto {
+  id: string;
+  backupType: 'database' | 'object_storage_policy';
+  status: 'pending' | 'completed' | 'verified' | 'failed';
+  artifactRef: string;
+  sizeBytes: number;
+  checksumSha256: string;
+  tableCount: number;
+  protectedFromCleanup: boolean;
+  metadata: Record<string, unknown>;
+  createdBy: string | null;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+}
+
+export interface RestoreOperationDto {
+  id: string;
+  backupId: string;
+  targetScope: string;
+  mode: 'dry_run_test' | 'planned_restore';
+  status: 'requested' | 'approved' | 'completed' | 'rejected';
+  recoveryPlan: string;
+  verification: Record<string, unknown> | null;
+  requestedBy: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  executedAt: string | null;
+  createdAt: string;
+}
+
+export interface IntegrationConfigDto {
+  providerKey: string;
+  category: 'database' | 'storage' | 'email' | 'sms' | 'payment' | 'monitoring' | 'jobs';
+  displayName: string;
+  driverName: string;
+  status: 'configured' | 'connected' | 'operational' | 'degraded' | 'disconnected' | 'not_implemented';
+  isMockAdapter: boolean;
+  settings: Record<string, unknown>;
+  lastCheckedAt: string | null;
+  updatedAt: string;
+}
+
+export interface PlatformJobDto {
+  id: string;
+  jobName: string;
+  idempotencyKey: string | null;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  attempts: number;
+  maxAttempts: number;
+  payload: Record<string, unknown>;
+  result: Record<string, unknown> | null;
+  lastError: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface PlatformAnalyticsDto {
+  saas: {
+    mrrCentavos: number;
+    arrCentavos: number;
+    activeOrganizations: number;
+    totalOrganizations: number;
+    activeSubscriptions: number;
+    trialingSubscriptions: number;
+    churnedSubscriptions: number;
+    failedBillingRecords: number;
+    tierAdoption: Array<{ planCode: string; planName: string; orgCount: number }>;
+  };
+  operations: {
+    databaseSizeBytes: number;
+    objectStorageBytes: number;
+    backupStorageBytes: number;
+    totalJobs: number;
+    completedJobs: number;
+    failedJobs: number;
+  };
+  usage: {
+    activeOrgs30d: number;
+    totalBranches: number;
+    totalMembersAggregate: number;
+    attendanceSessions30d: number;
+  };
+}
+
+export interface GymRankDisputeDto {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  period: string;
+  reason: string;
+  status: 'open' | 'under_review' | 'resolved' | 'dismissed';
+  resolutionNote: string | null;
+  createdBy: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================================================
+// M7 — Unified Brands, Public Gym Profiles, Verification & Insights Alerts
+// ============================================================================
+
+export interface BrandDto {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  websiteUrl: string | null;
+  brandScope: 'independent' | 'local' | 'national' | 'international';
+  verifiedOwnerOrgId: string | null;
+  isVerifiedBrand: boolean;
+  status: RecordStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BrandAffiliationDto {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  brandId: string;
+  brandName: string;
+  brandScope: 'independent' | 'local' | 'national' | 'international';
+  isVerifiedBrand: boolean;
+  affiliationType: 'independent' | 'local_brand' | 'franchise' | 'licensed' | 'corporate_owned';
+  status: 'claimed' | 'pending_review' | 'verified' | 'rejected' | 'revoked';
+  evidenceNote: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VerificationApplicationDto {
+  id: string;
+  organizationId: string;
+  organizationName?: string;
+  claimedOwnershipType: 'locally_owned' | 'company_owned';
+  claimedBrandId: string | null;
+  claimedBrandName?: string | null;
+  claimedAffiliationType: 'independent' | 'local_brand' | 'franchise' | 'licensed' | 'corporate_owned';
+  requestedBadgeType:
+    | 'verified_independent_gym'
+    | 'verified_branded_gym'
+    | 'verified_franchise_location'
+    | 'verified_corporate_location';
+  businessLegalName: string;
+  businessAddress: string;
+  evidenceSummary: string;
+  evidenceFileIds: string[];
+  status: 'pending_review' | 'info_required' | 'verified' | 'rejected' | 'suspended' | 'revoked';
+  reviewerUserId: string | null;
+  reviewerNotes: string | null;
+  decisionReason: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicGymSummaryDto {
+  organizationId: string;
+  name: string;
+  slug: string;
+  ownershipType: 'locally_owned' | 'company_owned';
+  branding: OrganizationBrandingDto;
+  profile: Record<string, unknown>;
+  logoUrl: string | null;
+  verificationStatus:
+    | 'unverified'
+    | 'pending_review'
+    | 'info_required'
+    | 'verified'
+    | 'rejected'
+    | 'suspended'
+    | 'revoked';
+  verificationBadgeType:
+    | 'verified_independent_gym'
+    | 'verified_branded_gym'
+    | 'verified_franchise_location'
+    | 'verified_corporate_location'
+    | null;
+  brandName: string | null;
+  brandAffiliationType: string | null;
+  brandVerified: boolean;
+  activeBranchCount: number;
+}
+
+export interface PublicGymProfileDto {
+  organizationId: string;
+  name: string;
+  slug: string;
+  ownershipType: 'locally_owned' | 'company_owned';
+  currencyCode: string;
+  addressText: string | null;
+  branding: OrganizationBrandingDto;
+  profile: Record<string, unknown>;
+  logoUrl: string | null;
+  verificationStatus:
+    | 'unverified'
+    | 'pending_review'
+    | 'info_required'
+    | 'verified'
+    | 'rejected'
+    | 'suspended'
+    | 'revoked';
+  verificationBadgeType:
+    | 'verified_independent_gym'
+    | 'verified_branded_gym'
+    | 'verified_franchise_location'
+    | 'verified_corporate_location'
+    | null;
+  verificationDisclaimer: string | null;
+  brand: {
+    name: string;
+    scope: string;
+    websiteUrl: string | null;
+    affiliationType: string;
+    status: string;
+    isVerifiedBrand: boolean;
+  } | null;
+  branches: Array<{
+    id: string;
+    name: string;
+    code: string;
+    addressText: string | null;
+    contactPhone: string | null;
+    operatingHours: Record<string, unknown>;
+    isMain: boolean;
+  }>;
+  publicPlans: Array<{
+    name: string;
+    durationType: PlanDurationType;
+    durationDays: number | null;
+    priceCentavos: number;
+    currencyCode: string;
+    branchAccessScope: BranchAccessScope;
+  }> | null;
+}
+
+export interface OperationalAlertDto {
+  id: string;
+  severity: 'info' | 'warning' | 'alert';
+  title: string;
+  description: string;
+  actionPath: string;
+  actionLabel: string;
 }

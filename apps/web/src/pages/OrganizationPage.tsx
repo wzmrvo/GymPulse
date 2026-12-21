@@ -12,6 +12,7 @@ import {
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GymIdentityVerificationCard } from '../components/GymIdentityVerificationCard';
 import { ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
@@ -595,6 +596,14 @@ export function OrganizationPage() {
         onConfirm={() => void executeSave()}
         onCancel={() => setConfirmSaveOpen(false)}
       />
+
+      {org && (
+        <GymIdentityVerificationCard
+          org={org}
+          isOwner={isOwner}
+          onUpdated={(next) => setOrg(next)}
+        />
+      )}
     </div>
   );
 }

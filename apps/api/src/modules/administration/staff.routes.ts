@@ -14,6 +14,7 @@ import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
 import { writeAuditEvent } from './audit.service.js';
+import { assertStaffQuota } from '../subscriptions/index.js';
 
 export const staffRoutes = new Hono<AppEnv>();
 
@@ -124,6 +125,7 @@ staffRoutes.post('/', requireRoles('owner'), requireCsrf, rateLimit('write', 60)
   const passwordHash = await hashPassword(input.temporaryPassword);
 
   const created = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertStaffQuota(tx, orgId);
     // Verify all requested branches belong to THIS organization.
     if (input.branchIds.length > 0) {
       const bRes = await tx.query<{ id: string }>(

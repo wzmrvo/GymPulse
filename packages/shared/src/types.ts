@@ -65,11 +65,50 @@ export interface OrganizationBrandingDto {
   instagramHandle?: string | null;
 }
 
+export type OwnershipType = 'locally_owned' | 'company_owned';
+export type BrandScope = 'independent' | 'local' | 'national' | 'international';
+export type BrandAffiliationType =
+  | 'independent'
+  | 'local_brand'
+  | 'franchise'
+  | 'licensed'
+  | 'corporate_owned';
+export type VerificationStatus =
+  | 'unverified'
+  | 'pending_review'
+  | 'info_required'
+  | 'verified'
+  | 'rejected'
+  | 'suspended'
+  | 'revoked';
+export type VerificationBadgeType =
+  | 'verified_independent_gym'
+  | 'verified_branded_gym'
+  | 'verified_franchise_location'
+  | 'verified_corporate_location';
+
+export interface GymPublicProfileSettingsDto {
+  description?: string | null;
+  category?: string | null;
+  operatingHours?: string | null;
+  facilities?: string[];
+  services?: string[];
+  publicContact?: string | null;
+  showPublicPlans?: boolean;
+  publicAnnouncements?: string | null;
+  coverUrl?: string | null;
+}
+
 export interface OrganizationDto {
   id: string;
   name: string;
   slug: string;
   brandId: string | null;
+  ownershipType: OwnershipType;
+  publicProfileEnabled: boolean;
+  profile: GymPublicProfileSettingsDto;
+  verificationStatus: VerificationStatus;
+  verificationBadgeType: VerificationBadgeType | null;
   ownerDisplayName: string;
   contactEmail: string | null;
   contactPhone: string | null;

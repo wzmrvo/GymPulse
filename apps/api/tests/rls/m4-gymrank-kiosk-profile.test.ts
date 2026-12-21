@@ -125,6 +125,8 @@ describe.skipIf(!hasDbEnv)('M4 GymRank, Member Profile & Kiosk Self-Check-In Sui
       await adminPool.query('DELETE FROM membership_plan_branches WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM membership_plans WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM audit_logs WHERE organization_id = $1', [orgId]);
+      await adminPool.query('DELETE FROM subscription_billing_records WHERE organization_id = $1', [orgId]);
+      await adminPool.query('DELETE FROM organization_subscriptions WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM sessions WHERE organization_id = $1 OR user_id = $2', [orgId, saUserId]);
       await adminPool.query('DELETE FROM organization_memberships WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM branches WHERE organization_id = $1', [orgId]);
