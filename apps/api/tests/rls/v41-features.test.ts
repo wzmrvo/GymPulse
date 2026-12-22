@@ -117,8 +117,10 @@ describe.skipIf(!hasDbEnv)('v4.1 Onboarding, CSV Import, Void, Self-Serve Cancel
       await adminPool.query('DELETE FROM sms_credit_ledger WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM billing_nudges WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM staff_access_profiles WHERE organization_id = $1', [id]);
+      await adminPool.query('DELETE FROM attendance_sessions WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM member_payments WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM members WHERE organization_id = $1', [id]);
+      await adminPool.query('DELETE FROM stored_files WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM audit_logs WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM subscription_history WHERE organization_id = $1', [id]);
       await adminPool.query('DELETE FROM subscription_billing_records WHERE organization_id = $1', [id]);
@@ -408,5 +410,59 @@ describe.skipIf(!hasDbEnv)('v4.1 Onboarding, CSV Import, Void, Self-Serve Cancel
     );
     expect(checkAudit.rowCount).toBe(1);
     orgBId = ''; // already deleted
+  });
+
+  it('Owner permanent member delete wipes member, payments, check-ins, and photo row with audit trail', async () => {
+    const pastIso = new Date(Date.now() - 10_000).toISOString();
+    // Attach a mock stored_files photo row + attendance session to memberAId
+    const photoFileId = crypto.randomUUID();
+    await adminPool.query(
+      `INSERT INTO stored_files (id, organization_id, branch_id, object_key, entity_type, entity_id, mime_type, size_bytes, sha256_hex)
+       VALUES ($1, $2, $3, $4, 'member_photo', $5, 'image/jpeg', 2048, $6)`,
+      [photoFileId, orgAId, branchAId, `tenants/${orgAId}/photos/${photoFileId}.jpg`, memberAId, 'a'.repeat(64)],
+    );
+    await adminPool.query(
+      `UPDATE members SET photo_file_id = $1 WHERE id = $2`,
+      [photoFileId, memberAId],
+    );
+    await adminPool.query(
+      `INSERT INTO attendance_sessions (organization_id, branch_id, member_id, entry_method, status, check_in_at, idempotency_key)
+       VALUES ($1, $2, $3, 'manual_gym_id', 'checked_in', now(), $4)`,
+      [orgAId, branchAId, memberAId, `purge-att-${suffix}`],
+    );
+
+    const res = await app.request(`/api/v1/data-governance/members/${memberAId}/permanent`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+      body: JSON.stringify({
+        confirmation: 'DELETE',
+        countdownStartedAt: pastIso,
+        reason: 'Permanent purge test wiping member and all related records',
+      }),
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      data: {
+        deleted: boolean;
+        paymentsDeleted: number;
+        attendanceSessionsDeleted: number;
+        filesDeleted: number;
+        reclaimedBytes: number;
+      };
+    };
+    expect(json.data.deleted).toBe(true);
+    expect(json.data.paymentsDeleted).toBe(1);
+    expect(json.data.attendanceSessionsDeleted).toBe(1);
+    expect(json.data.filesDeleted).toBe(1);
+    expect(json.data.reclaimedBytes).toBe(2048);
+
+    const mGone = await adminPool.query('SELECT id FROM members WHERE id = $1', [memberAId]);
+    expect(mGone.rowCount).toBe(0);
+    const pGone = await adminPool.query('SELECT id FROM member_payments WHERE member_id = $1', [memberAId]);
+    expect(pGone.rowCount).toBe(0);
+    const aGone = await adminPool.query('SELECT id FROM attendance_sessions WHERE member_id = $1', [memberAId]);
+    expect(aGone.rowCount).toBe(0);
+    const fGone = await adminPool.query('SELECT id FROM stored_files WHERE id = $1', [photoFileId]);
+    expect(fGone.rowCount).toBe(0);
   });
 });

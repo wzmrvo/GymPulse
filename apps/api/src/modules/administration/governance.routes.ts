@@ -651,6 +651,7 @@ adminPlatformMonitorRoutes.delete(
     }
 
     const db = c.get('db');
+    const storage = c.get('storage');
     const result = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
       try {
         const res = await tx.query<{ result: Record<string, unknown> }>(
@@ -677,6 +678,181 @@ adminPlatformMonitorRoutes.delete(
       }
     });
 
+    const physicalFilesRemoved = await deletePhysicalObjectsSafe(storage, targetOrgId, result.objectKeys);
+    return c.json({ data: { ...result, physicalFilesRemoved } }, 200);
+  },
+);
+
+async function deletePhysicalObjectsSafe(
+  storage: { deleteObject: (orgId: string, key: string) => Promise<void> },
+  orgId: string,
+  keys: unknown,
+): Promise<number> {
+  if (!Array.isArray(keys)) return 0;
+  let removed = 0;
+  for (const key of keys) {
+    if (typeof key === 'string' && key.trim()) {
+      try {
+        await storage.deleteObject(orgId, key);
+        removed += 1;
+      } catch {
+        // best-effort physical cleanup; DB record is already removed & audited
+      }
+    }
+  }
+  return removed;
+}
+
+// ============================================================================
+// Full DB-Connected Permanent Deletion: Members (+ all child rows + photo),
+// Files (DB row + disk object), and Attendance Sessions (+ corrections)
+// ============================================================================
+
+dataGovernanceRoutes.delete(
+  '/members/:id/permanent',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 15),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const memberId = c.req.param('id');
+    const input = permanentDeleteMemberSchema.parse(await c.req.json());
+    const elapsedMs = Date.now() - new Date(input.countdownStartedAt).getTime();
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 5_000) {
+      throw new AppError(400, 'COUNTDOWN_NOT_ELAPSED', 'Please wait for the 5-second safety countdown to complete before deleting.');
+    }
+
+    const db = c.get('db');
+    const storage = c.get('storage');
+    const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      try {
+        const res = await tx.query<{ result: Record<string, unknown> }>(
+          `SELECT public.purge_member_permanently($1, $2, $3, $4, $5) AS result`,
+          [orgId, memberId, auth.userId, auth.role, input.reason],
+        );
+        return res.rows[0]?.result ?? { deleted: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/not found/i.test(msg)) throw new AppError(404, 'NOT_FOUND', 'Member not found.');
+        if (/legal hold/i.test(msg)) throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Deletion blocked by an active legal hold.');
+        throw err;
+      }
+    });
+
+    const physicalFilesRemoved = await deletePhysicalObjectsSafe(storage, orgId, result.objectKeys);
+    return c.json({ data: { ...result, physicalFilesRemoved } }, 200);
+  },
+);
+
+dataGovernanceRoutes.delete(
+  '/files/:id/permanent',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 20),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const fileId = c.req.param('id');
+    const input = permanentDeleteMemberSchema.parse(await c.req.json());
+    const elapsedMs = Date.now() - new Date(input.countdownStartedAt).getTime();
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 5_000) {
+      throw new AppError(400, 'COUNTDOWN_NOT_ELAPSED', 'Please wait for the 5-second safety countdown to complete.');
+    }
+
+    const db = c.get('db');
+    const storage = c.get('storage');
+    const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      try {
+        const res = await tx.query<{ result: Record<string, unknown> }>(
+          `SELECT public.purge_file_permanently($1, $2, $3, $4, $5) AS result`,
+          [orgId, fileId, auth.userId, auth.role, input.reason],
+        );
+        return res.rows[0]?.result ?? { deleted: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/not found/i.test(msg)) throw new AppError(404, 'NOT_FOUND', 'File not found.');
+        if (/legal hold/i.test(msg)) throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Deletion blocked by an active legal hold.');
+        throw err;
+      }
+    });
+
+    const physicalFilesRemoved = await deletePhysicalObjectsSafe(
+      storage,
+      orgId,
+      result.objectKey ? [result.objectKey] : [],
+    );
+    return c.json({ data: { ...result, physicalFilesRemoved } }, 200);
+  },
+);
+
+dataGovernanceRoutes.delete(
+  '/attendance/:id/permanent',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 20),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const sessionId = c.req.param('id');
+    const input = permanentDeleteMemberSchema.parse(await c.req.json());
+    const elapsedMs = Date.now() - new Date(input.countdownStartedAt).getTime();
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 5_000) {
+      throw new AppError(400, 'COUNTDOWN_NOT_ELAPSED', 'Please wait for the 5-second safety countdown to complete.');
+    }
+
+    const db = c.get('db');
+    const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      try {
+        const res = await tx.query<{ result: Record<string, unknown> }>(
+          `SELECT public.purge_attendance_permanently($1, $2, $3, $4, $5) AS result`,
+          [orgId, sessionId, auth.userId, auth.role, input.reason],
+        );
+        return res.rows[0]?.result ?? { deleted: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/not found/i.test(msg)) throw new AppError(404, 'NOT_FOUND', 'Attendance record not found.');
+        if (/legal hold/i.test(msg)) throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Deletion blocked by an active legal hold.');
+        throw err;
+      }
+    });
+
     return c.json({ data: result }, 200);
+  },
+);
+
+// Super Admin can also purge any member + all their data across any org directly
+adminPlatformMonitorRoutes.delete(
+  '/organizations/:orgId/members/:memberId',
+  requireAdminPermission('organizations.write'),
+  requireCsrf,
+  rateLimit('admin_write', 20),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = c.req.param('orgId');
+    const memberId = c.req.param('memberId');
+    const input = permanentDeleteOrgSchema.parse(await c.req.json());
+    const elapsedMs = Date.now() - new Date(input.countdownStartedAt).getTime();
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 5_000) {
+      throw new AppError(400, 'COUNTDOWN_NOT_ELAPSED', 'Please wait for the 5-second safety countdown to complete.');
+    }
+    const db = c.get('db');
+    const storage = c.get('storage');
+    const result = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      try {
+        const res = await tx.query<{ result: Record<string, unknown> }>(
+          `SELECT public.purge_member_permanently($1, $2, $3, 'super_admin', $4) AS result`,
+          [orgId, memberId, auth.userId, input.reason],
+        );
+        return res.rows[0]?.result ?? { deleted: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/not found/i.test(msg)) throw new AppError(404, 'NOT_FOUND', 'Member not found.');
+        if (/legal hold/i.test(msg)) throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Deletion blocked by an active legal hold.');
+        throw err;
+      }
+    });
+    const physicalFilesRemoved = await deletePhysicalObjectsSafe(storage, orgId, result.objectKeys);
+    return c.json({ data: { ...result, physicalFilesRemoved } }, 200);
   },
 );

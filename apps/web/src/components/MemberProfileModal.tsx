@@ -10,6 +10,7 @@ import {
   ImagePlus,
   QrCode,
   Save,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -54,6 +55,12 @@ export function MemberProfileModal({
   const [quickCashPeso, setQuickCashPeso] = useState('');
   const [quickCashPurpose, setQuickCashPurpose] = useState<'walk_in' | 'membership' | 'renewal'>('walk_in');
   const [recordingCash, setRecordingCash] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleteStartedAt, setDeleteStartedAt] = useState('');
+  const [deleteSeconds, setDeleteSeconds] = useState(5);
+  const [deletingMember, setDeletingMember] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,6 +83,37 @@ export function MemberProfileModal({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!deleteOpen || deleteSeconds <= 0) return;
+    const t = window.setTimeout(() => setDeleteSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [deleteOpen, deleteSeconds]);
+
+  const executePermanentDeleteMember = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile || deleteSeconds > 0 || deleteConfirm !== 'DELETE') return;
+    setError('');
+    setDeletingMember(true);
+    try {
+      await apiRequest(`/data-governance/members/${profile.member.id}/permanent`, {
+        method: 'DELETE',
+        body: JSON.stringify({
+          confirmation: 'DELETE',
+          countdownStartedAt: deleteStartedAt,
+          reason: deleteReason.trim(),
+        }),
+      });
+      showToast(`Permanently deleted ${profile.member.fullName} and all linked data.`, 'success');
+      setDeleteOpen(false);
+      onUpdated();
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to permanently delete member');
+    } finally {
+      setDeletingMember(false);
+    }
+  };
 
   const requestSaveConfirm = (e: FormEvent) => {
     e.preventDefault();
@@ -347,10 +385,26 @@ export function MemberProfileModal({
                     Gym ID <code>{profile.member.gymId}</code> never changes when updating a member&apos;s name.
                   </span>
                   {canEdit && (
-                    <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
-                      <Save size={14} aria-hidden="true" />
-                      <span>{saving ? 'Saving...' : 'Save Changes'}</span>
-                    </button>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => {
+                          setDeleteReason('');
+                          setDeleteConfirm('');
+                          setDeleteStartedAt(new Date().toISOString());
+                          setDeleteSeconds(5);
+                          setDeleteOpen(true);
+                        }}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                        <span>Delete Member</span>
+                      </button>
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+                        <Save size={14} aria-hidden="true" />
+                        <span>{saving ? 'Saving...' : 'Save Changes'}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </form>
@@ -593,6 +647,57 @@ export function MemberProfileModal({
         onConfirm={() => void executeSave()}
         onCancel={() => setConfirmSaveOpen(false)}
       />
+      {deleteOpen && profile && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Permanently delete member and all data"
+          style={{ zIndex: 100 }}
+        >
+          <form className="modal-card form-grid" onSubmit={(e) => void executePermanentDeleteMember(e)} style={{ maxWidth: 460 }}>
+            <h3 style={{ margin: 0, color: 'var(--status-danger-ink)' }}>
+              Delete {profile.member.fullName} &amp; All Data?
+            </h3>
+            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--slate-600)' }}>
+              Permanently deletes this member (<code>{profile.member.gymId}</code>), all check-in/out sessions, memberships, payment transactions, refunds, QR tokens, notifications, and uploaded photo file from PostgreSQL &amp; storage. An immutable audit log is kept.
+            </p>
+            <div className="field">
+              <label htmlFor="mp-del-reason">Audit Reason (min 10 chars)</label>
+              <input
+                id="mp-del-reason"
+                required
+                minLength={10}
+                placeholder="e.g., Member requested permanent deletion of all records"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="mp-del-confirm">Type <code>DELETE</code> to confirm</label>
+              <input
+                id="mp-del-confirm"
+                required
+                placeholder="DELETE"
+                value={deleteConfirm}
+                onChange={(e) => setDeleteConfirm(e.target.value)}
+              />
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={deletingMember} onClick={() => setDeleteOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-danger btn-sm"
+                disabled={deletingMember || deleteSeconds > 0 || deleteConfirm !== 'DELETE' || deleteReason.trim().length < 10}
+              >
+                {deletingMember ? 'Deleting...' : deleteSeconds > 0 ? `Wait ${deleteSeconds}s…` : 'Delete Permanently'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

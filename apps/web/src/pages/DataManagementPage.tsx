@@ -94,6 +94,13 @@ export function DataManagementPage() {
   const [typedConfirm, setTypedConfirm] = useState('');
   const [anonReason, setAnonReason] = useState('');
 
+  // Full DB + physical file permanent purge modal (members, files, attendance)
+  const [purgeTarget, setPurgeTarget] = useState<{ kind: DeletedTab; id: string; label: string } | null>(null);
+  const [purgeStartedAt, setPurgeStartedAt] = useState('');
+  const [purgeSeconds, setPurgeSeconds] = useState(5);
+  const [purgeConfirm, setPurgeConfirm] = useState('');
+  const [purgeReason, setPurgeReason] = useState('');
+
   // Erasure request form (NEEDS_LEGAL_REVIEW)
   const [erasureName, setErasureName] = useState('');
   const [erasureMemberId, setErasureMemberId] = useState('');
@@ -139,6 +146,55 @@ export function DataManagementPage() {
     const t = window.setTimeout(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
     return () => window.clearTimeout(t);
   }, [anonTarget, secondsLeft]);
+
+  useEffect(() => {
+    if (!purgeTarget || purgeSeconds <= 0) return;
+    const t = window.setTimeout(() => setPurgeSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [purgeTarget, purgeSeconds]);
+
+  const openPurgeModal = (kind: DeletedTab, id: string, label: string) => {
+    setPurgeTarget({ kind, id, label });
+    setPurgeStartedAt(new Date().toISOString());
+    setPurgeSeconds(5);
+    setPurgeConfirm('');
+    setPurgeReason('');
+    setError('');
+  };
+
+  const executePermanentPurge = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!purgeTarget || purgeSeconds > 0 || purgeConfirm !== 'DELETE') return;
+    setBusy(true);
+    setError('');
+    try {
+      const seg = purgeTarget.kind;
+      const res = await apiRequest<{ data: { reclaimedBytes?: number; physicalFilesRemoved?: number } }>(
+        `/data-governance/${seg}/${purgeTarget.id}/permanent`,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({
+            confirmation: 'DELETE',
+            countdownStartedAt: purgeStartedAt,
+            reason: purgeReason.trim(),
+          }),
+        },
+      );
+      const bytes = Number(res.data?.reclaimedBytes ?? 0);
+      showToast(
+        bytes > 0
+          ? `Permanently deleted "${purgeTarget.label}" (${formatStorageGb(bytes)} reclaimed).`
+          : `Permanently deleted "${purgeTarget.label}" from PostgreSQL.`,
+        'success',
+      );
+      setPurgeTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to permanently delete record');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const openAnonModal = (m: DeletedMemberRow) => {
     setAnonTarget(m);
@@ -425,12 +481,21 @@ export function DataManagementPage() {
                             </button>
                             <button
                               type="button"
-                              className="btn btn-danger btn-sm"
+                              className="btn btn-secondary btn-sm"
                               onClick={() => openAnonModal(m)}
                             >
-                              <Trash2 size={13} aria-hidden="true" /> Anonymize Permanently
+                              Anonymize
                             </button>
                           </>
+                        )}
+                        {isOwner && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => openPurgeModal('members', m.id, `${m.full_name} (${m.gym_id})`)}
+                          >
+                            <Trash2 size={13} aria-hidden="true" /> Delete All Data
+                          </button>
                         )}
                       </td>
                     </tr>
@@ -460,15 +525,24 @@ export function DataManagementPage() {
                       <td><code>{f.entity_type}</code></td>
                       <td>{formatStorageGb(Number(f.size_bytes))}</td>
                       <td style={{ fontSize: '0.82rem' }}>{new Date(f.deleted_at).toLocaleString()}</td>
-                      <td>
+                      <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {isOwner && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setRestoreTarget({ kind: 'files', id: f.id, label: f.entity_type })}
-                          >
-                            <RotateCcw size={13} aria-hidden="true" /> Restore
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setRestoreTarget({ kind: 'files', id: f.id, label: f.entity_type })}
+                            >
+                              <RotateCcw size={13} aria-hidden="true" /> Restore
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => openPurgeModal('files', f.id, `${f.entity_type} (${formatStorageGb(Number(f.size_bytes))})`)}
+                            >
+                              <Trash2 size={13} aria-hidden="true" /> Delete Permanently
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>
@@ -498,15 +572,24 @@ export function DataManagementPage() {
                       <td style={{ fontSize: '0.82rem' }}>{new Date(a.check_in_at).toLocaleString()}</td>
                       <td style={{ fontSize: '0.82rem' }}>{new Date(a.deleted_at).toLocaleString()}</td>
                       <td style={{ fontSize: '0.82rem', color: 'var(--slate-600)' }}>{a.delete_reason ?? '—'}</td>
-                      <td>
+                      <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {isOwner && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setRestoreTarget({ kind: 'attendance', id: a.id, label: 'attendance entry' })}
-                          >
-                            <RotateCcw size={13} aria-hidden="true" /> Restore
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setRestoreTarget({ kind: 'attendance', id: a.id, label: 'attendance entry' })}
+                            >
+                              <RotateCcw size={13} aria-hidden="true" /> Restore
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => openPurgeModal('attendance', a.id, 'attendance entry')}
+                            >
+                              <Trash2 size={13} aria-hidden="true" /> Delete Permanently
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>
@@ -639,6 +722,60 @@ export function DataManagementPage() {
                   disabled={busy || secondsLeft > 0 || typedConfirm !== 'DELETE' || anonReason.trim().length < 10}
                 >
                   {secondsLeft > 0 ? `Wait ${secondsLeft}s…` : 'Anonymize Permanently'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Full DB + Physical Storage Permanent Purge Modal */}
+      {purgeTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="purge-modal-title">
+          <div className="modal-card" style={{ maxWidth: 480 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--status-danger-ink)', marginBottom: 8 }}>
+              <AlertTriangle size={20} aria-hidden="true" />
+              <h3 id="purge-modal-title" style={{ margin: 0 }}>Delete Permanently from Database?</h3>
+            </div>
+            <p style={{ fontSize: '0.86rem', color: 'var(--slate-600)', marginTop: 0 }}>
+              {purgeTarget.kind === 'members'
+                ? <>Permanently deletes <strong>{purgeTarget.label}</strong> AND all check-in/out sessions, memberships, payments, refunds, QR tokens, notifications, and uploaded photo files from PostgreSQL & storage. Cannot be undone.</>
+                : purgeTarget.kind === 'files'
+                  ? <>Permanently deletes <strong>{purgeTarget.label}</strong> from PostgreSQL and physical storage to reclaim space. Cannot be undone.</>
+                  : <>Permanently deletes <strong>{purgeTarget.label}</strong> and its corrections from PostgreSQL. Cannot be undone.</>}
+            </p>
+            <form onSubmit={(e) => void executePermanentPurge(e)} className="form-grid" style={{ gap: 10 }}>
+              <div className="field">
+                <label htmlFor="purge-reason">Audit Reason (min 10 chars)</label>
+                <input
+                  id="purge-reason"
+                  required
+                  minLength={10}
+                  value={purgeReason}
+                  onChange={(e) => setPurgeReason(e.target.value)}
+                  placeholder="e.g., Permanent cleanup and storage reclamation"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="purge-confirm">Type <code>DELETE</code> to confirm</label>
+                <input
+                  id="purge-confirm"
+                  required
+                  value={purgeConfirm}
+                  onChange={(e) => setPurgeConfirm(e.target.value)}
+                  placeholder="DELETE"
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setPurgeTarget(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-danger"
+                  disabled={busy || purgeSeconds > 0 || purgeConfirm !== 'DELETE' || purgeReason.trim().length < 10}
+                >
+                  {busy ? 'Deleting...' : purgeSeconds > 0 ? `Wait ${purgeSeconds}s…` : 'Delete Permanently'}
                 </button>
               </div>
             </form>

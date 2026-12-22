@@ -173,6 +173,15 @@ async function main() {
           IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'super_admin_delete_organization') THEN
             GRANT EXECUTE ON FUNCTION super_admin_delete_organization(uuid, uuid, text) TO gympulse_app;
           END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'purge_member_permanently') THEN
+            GRANT EXECUTE ON FUNCTION purge_member_permanently(uuid, uuid, uuid, text, text) TO gympulse_app;
+          END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'purge_file_permanently') THEN
+            GRANT EXECUTE ON FUNCTION purge_file_permanently(uuid, uuid, uuid, text, text) TO gympulse_app;
+          END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'purge_attendance_permanently') THEN
+            GRANT EXECUTE ON FUNCTION purge_attendance_permanently(uuid, uuid, uuid, text, text) TO gympulse_app;
+          END IF;
           IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'sms_credit_ledger') THEN
             GRANT SELECT, INSERT, UPDATE ON
               sms_credit_ledger,
