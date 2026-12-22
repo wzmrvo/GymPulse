@@ -67,6 +67,7 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     });
     expect(plansRes.status).toBe(200);
     const plans = ((await plansRes.json()) as { data: Array<{ id: string; code: string }> }).data;
+    expect(plans.map((p) => p.code)).toEqual(['solo_gym', 'multi_branch', 'enterprise']);
     planIds = Object.fromEntries(plans.map((p) => [p.code, p.id]));
   });
 
@@ -77,6 +78,7 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
       await adminPool.query('DELETE FROM subscription_history WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM subscription_billing_records WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM organization_subscriptions WHERE organization_id = $1', [orgId]);
+      await adminPool.query('DELETE FROM members WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM staff_branch_assignments WHERE organization_id = $1', [orgId]);
       await adminPool.query('DELETE FROM sessions WHERE organization_id = $1 OR user_id = $2', [orgId, saUserId]);
       await adminPool.query('DELETE FROM organization_memberships WHERE organization_id = $1', [orgId]);
@@ -270,10 +272,10 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     expect(mem.status).toBe(201);
     const memberId = ((await mem.json()) as { data: { id: string } }).data.id;
 
-    const tr = await app.request(`/api/v1/branches/${branch2Id}/transfer-members`, {
+    const tr = await app.request(`/api/v1/branches/${branch1Id}/transfer-members`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: ownerCookie, 'X-CSRF-Token': ownerCsrf },
-      body: JSON.stringify({ memberIds: [memberId], reason: 'Member moved closer to BR2' }),
+      body: JSON.stringify({ targetBranchId: branch2Id, memberIds: [memberId], reason: 'Member moved closer to BR2' }),
     });
     expect(tr.status).toBe(200);
 
@@ -299,7 +301,7 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     expect(((await orgRes.json()) as { data: { verificationStatus: string } }).data.verificationStatus).not.toBe('verified');
   });
 
-  it('Super Admin can add a custom plan and archive it; expired subscription preserves data read & export', async () => {
+  it('Super Admin can add, edit, reassign on delete, and permanently delete a custom plan; expired preserves data', async () => {
     const createPlan = await app.request('/api/v1/admin/subscriptions/plans', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
@@ -319,13 +321,71 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     expect(createPlan.status).toBe(200);
     customPlanId = ((await createPlan.json()) as { data: { id: string } }).data.id;
 
-    const arch = await app.request(`/api/v1/admin/subscriptions/plans/${customPlanId}/status`, {
-      method: 'PATCH',
+    // Edit custom plan
+    const editPlan = await app.request('/api/v1/admin/subscriptions/plans', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
-      body: JSON.stringify({ status: 'archived', reason: 'Retiring custom pilot plan after test' }),
+      body: JSON.stringify({
+        code: `custom_${suffix}`,
+        name: 'Pilot Custom Plan v2',
+        monthlyPriceCentavos: 219_000,
+        annualPriceCentavos: 2_190_000,
+        includedBranches: 2,
+        maxBranches: 3,
+        pricingStatus: 'approved',
+        isPrimaryTier: false,
+        status: 'active',
+        reason: 'Super Admin editing custom pilot plan pricing',
+      }),
     });
-    expect(arch.status).toBe(200);
-    expect(((await arch.json()) as { data: { status: string } }).data.status).toBe('archived');
+    expect(editPlan.status).toBe(200);
+    expect(((await editPlan.json()) as { data: { name: string } }).data.name).toBe('Pilot Custom Plan v2');
+
+    // Assign custom plan to org
+    const assignCustom = await app.request(`/api/v1/admin/subscriptions/organizations/${orgId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({
+        planId: customPlanId,
+        status: 'active',
+        billingPeriod: 'monthly',
+        reason: 'Assigning custom plan prior to delete guard test',
+      }),
+    });
+    expect(assignCustom.status).toBe(200);
+
+    // Deleting in-use plan without reassignment -> 409 PLAN_IN_USE
+    const delBlocked = await app.request(`/api/v1/admin/subscriptions/plans/${customPlanId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ reason: 'Attempt deleting custom plan still in use' }),
+    });
+    expect(delBlocked.status).toBe(409);
+    expect(((await delBlocked.json()) as { error: { code: string } }).error.code).toBe('PLAN_IN_USE');
+
+    // Deleting in-use plan WITH reassignment migrates org & removes plan cleanly
+    const delOk = await app.request(`/api/v1/admin/subscriptions/plans/${customPlanId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({
+        reassignToPlanId: planIds['solo_gym'],
+        reason: 'Migrating assigned org and deleting custom pilot plan',
+      }),
+    });
+    expect(delOk.status).toBe(200);
+    expect(((await delOk.json()) as { data: { reassignedOrganizations: number } }).data.reassignedOrganizations).toBe(1);
+    customPlanId = '';
+
+    // Verify only the 3 official plans remain
+    const afterPlans = await app.request('/api/v1/admin/subscriptions/plans', {
+      headers: { Cookie: saCookie },
+    });
+    expect(afterPlans.status).toBe(200);
+    expect(((await afterPlans.json()) as { data: Array<{ code: string }> }).data.map((p) => p.code)).toEqual([
+      'solo_gym',
+      'multi_branch',
+      'enterprise',
+    ]);
 
     // Expire org subscription -> members and CSV export remain readable (data preserved!)
     const exp = await app.request(`/api/v1/admin/subscriptions/organizations/${orgId}`, {

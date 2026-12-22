@@ -32,16 +32,16 @@ Proposed product naming: GYMPULSE Studio, GYMPULSE Admin, GYMPULSE ID, GYMPULSE 
 
 | ID | Decision | Status |
 |---|---|---|
-| D-008 | Final plan names | PROPOSED: Local, Growth, Network, Enterprise (Global replaced, 2026-12-22; see [[../05 - Monetization/Subscription Plan and Scope]]) |
-| D-009 | Monthly/annual PHP prices | UNRESOLVED |
-| D-010 | Branch allowance per plan | UNRESOLVED |
-| D-011 | Additional branch pricing | UNRESOLVED |
+| D-008 | Final plan names | APPROVED DIRECTION (M8, 2026-12-22): **Solo Gym**, **Multi-Branch**, **Enterprise** (Chain & Franchise/Brand consolidated into Enterprise; Super Admin can add/edit/archive any custom plan). |
+| D-009 | Monthly/annual PHP prices | PROVISIONAL (configured in DB, editable via Super Admin): Solo ₱1,290/mo · ₱12,900/yr; Multi-Branch ₱2,490/mo · ₱24,900/yr; Enterprise ₱7,990/mo · ₱79,900/yr (10-mo annual model). Awaiting final commercial approval. |
+| D-010 | Branch allowance per plan | PROVISIONAL (configurable in Super Admin): Solo Gym 1/1; Multi-Branch & Enterprise 1 included, expandable. |
+| D-011 | Additional branch pricing | PROVISIONAL (configurable in Super Admin): Multi-Branch ₱495/mo (₱4,950/yr); Enterprise ₱590/mo (₱5,900/yr). Awaiting final approval. |
 | D-012 | Storage GB per plan | UNRESOLVED |
 | D-013 | Storage overage/add-on policy | UNRESOLVED |
 | D-014 | Staff/member/resource limits | UNRESOLVED |
 | D-015 | Trial tier and post-trial behavior | PROPOSED: 30-day higher-tier trial |
 | D-016 | Payment gateway provider | UNRESOLVED |
-| D-017 | Analytics entitlements | UNRESOLVED |
+| D-017 | Analytics entitlements | IMPLEMENTED (M8, configurable): `solo_value` (Solo Gym), `basic` (Multi-Branch), `advanced` (Enterprise); CSV export kept open on all plans. Final commercial packaging remains configurable. |
 
 ## Product and operations decisions
 

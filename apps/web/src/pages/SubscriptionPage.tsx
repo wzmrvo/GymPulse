@@ -6,13 +6,41 @@ import {
   type SubscriptionPlanDto,
   type SupportTicketDto,
 } from '@gympulse/shared';
-import { CreditCard, LifeBuoy, Lock, Send, ShieldCheck } from 'lucide-react';
+import {
+  Check,
+  CreditCard,
+  LifeBuoy,
+  Lock,
+  Send,
+  ShieldCheck,
+} from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError, apiRequest } from '../lib/api';
+
+const PLAN_HIGHLIGHTS: Record<string, string[]> = {
+  solo_gym: [
+    '1 active gym location',
+    'Members, QR check-in & Digital Gym ID',
+    'One-Number Value Report & CSV exports',
+    'Post-expiry data retention guaranteed',
+  ],
+  multi_branch: [
+    'Multi-branch dashboard & transfers',
+    'Online payments (GCash, Maya, QR Ph)',
+    'Basic Insights, promo codes & win-back',
+    '30-day audit log & custom staff roles',
+  ],
+  enterprise: [
+    'Consolidated network & brand governance',
+    'Advanced Insights & operating profit',
+    'Cross-branch memberships & API access',
+    'Unlimited audit log & priority support',
+  ],
+};
 
 export function SubscriptionPage() {
   const { auth } = useAuth();
@@ -24,7 +52,7 @@ export function SubscriptionPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [billingToggle, setBillingToggle] = useState<'monthly' | 'annual'>('monthly');
+  const [billingToggle, setBillingToggle] = useState<'monthly' | 'annual'>('annual');
   const [branchCount, setBranchCount] = useState(1);
 
   const [payRef, setPayRef] = useState('');
@@ -148,19 +176,17 @@ export function SubscriptionPage() {
 
   if (loading && !sub) return <LoadingState label="Loading subscription & quotas..." />;
 
-  const renderQuota = (label: string, used: number, limit: number | null, unit = '') => {
+  const renderHeroQuota = (label: string, used: number, limit: number | null, unit = '') => {
     const pct = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
     return (
-      <div className="card stat-card">
-        <div className="stat-label">{label}</div>
-        <div className="stat-value" style={{ fontSize: '1.35rem' }}>
-          {used}{unit} / {limit !== null ? `${limit}${unit}` : 'Unlimited'}
+      <div className="hero-quota-item">
+        <div className="hero-quota-label">{label}</div>
+        <div className="hero-quota-val">
+          {used}{unit} <span style={{ fontSize: '0.82rem', fontWeight: 500, opacity: 0.6 }}>/ {limit !== null ? `${limit}${unit}` : '∞'}</span>
         </div>
-        {limit !== null && (
-          <div style={{ height: 6, background: 'var(--surface-muted)', borderRadius: 999, overflow: 'hidden' }}>
-            <div style={{ width: `${pct}%`, height: '100%', background: pct >= 90 ? 'var(--status-danger-ink)' : 'var(--primary-700)' }} />
-          </div>
-        )}
+        <div className="hero-quota-bar">
+          <div style={{ width: `${limit !== null ? pct : 12}%` }} />
+        </div>
       </div>
     );
   };
@@ -174,92 +200,126 @@ export function SubscriptionPage() {
             <span>Subscription & Billing</span>
           </h1>
           <p className="page-subtitle">
-            One organization subscription covers all same-owner branches. Data is always preserved if a subscription expires.
+            One organization subscription covers all same-owner branches. Your data stays safe and exportable even if a plan expires.
           </p>
         </div>
-        {sub && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span
-              className="badge"
-              style={{
-                background: sub.plan.badgeColor ?? '#0066FF',
-                color: '#fff',
-                padding: '6px 10px',
-                borderRadius: 999,
-                fontSize: '0.78rem',
-                fontWeight: 700,
-              }}
-            >
-              {sub.plan.badgeLabel ?? sub.plan.name}
-            </span>
-            <StatusChip
-              tone={
-                sub.status === 'active' || sub.status === 'trialing'
-                  ? 'success'
-                  : sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'grace'
-                    ? 'warning'
-                    : 'danger'
-              }
-              label={sub.status}
-            />
-          </div>
-        )}
       </div>
 
       <ErrorBanner message={error} />
 
       {sub && (
         <>
+          <section className="hero-plan-card" aria-label="Current subscription summary">
+            <div className="hero-plan-top">
+              <div>
+                <div className="hero-plan-kicker">Current Organization Plan</div>
+                <h2 className="hero-plan-name">{sub.plan.name}</h2>
+                <div className="hero-plan-meta">
+                  <span>{sub.billingPeriod === 'annual' ? 'Annual billing (10 mo = 12 mo)' : 'Monthly billing'}</span>
+                  <span>·</span>
+                  <span>{sub.selectedBranchCount} branch(es) selected</span>
+                  {sub.priceLockedUntil && (
+                    <>
+                      <span>·</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--cyan-500)' }}>
+                        <Lock size={13} aria-hidden="true" />
+                        Price locked until {new Date(sub.priceLockedUntil).toLocaleDateString()}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span
+                  className="plan-card-badge"
+                  style={{ background: sub.plan.badgeColor ?? '#0066FF', color: '#ffffff' }}
+                >
+                  {sub.plan.badgeLabel ?? sub.plan.name}
+                </span>
+                <StatusChip
+                  tone={
+                    sub.status === 'active' || sub.status === 'trialing'
+                      ? 'success'
+                      : sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'grace'
+                        ? 'warning'
+                        : 'danger'
+                  }
+                  label={sub.status.replace('_', ' ')}
+                />
+              </div>
+            </div>
+
+            <div className="hero-quota-grid">
+              {renderHeroQuota('Branches', sub.usage.branches.used, sub.usage.branches.limit)}
+              {renderHeroQuota('Staff', sub.usage.staff.used, sub.usage.staff.limit)}
+              {renderHeroQuota('Members', sub.usage.members.used, sub.usage.members.limit)}
+              {renderHeroQuota('Storage', sub.usage.storageMb.used, sub.usage.storageMb.limit, ' MB')}
+            </div>
+          </section>
+
           {(sub.status === 'preview' || sub.status === 'pending_payment') && (
-            <div className="card" style={{ marginBottom: 16, borderLeft: '4px solid #f59e0b', background: '#fffbeb' }}>
-              <div style={{ fontWeight: 700, marginBottom: 4 }}>
-                {sub.status === 'preview' ? 'Private Workspace Preview Mode' : 'Pending Manual Payment Confirmation'}
-              </div>
-              <div style={{ fontSize: '0.84rem', color: '#92400e' }}>
+            <div
+              className="card"
+              style={{
+                marginBottom: 18,
+                borderLeft: '4px solid var(--status-warning-ink)',
+                background: 'var(--status-warning-bg)',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: 'var(--status-warning-ink)', marginBottom: 2 }}>
                 {sub.status === 'preview'
-                  ? 'Switch plans freely below before submitting payment. No paid entitlements are activated yet.'
-                  : 'Your payment reference is awaiting Super Admin verification.'}
+                  ? 'Private Workspace Preview Mode'
+                  : 'Payment Reference Awaiting Confirmation'}
+              </div>
+              <div style={{ fontSize: '0.84rem', color: 'var(--status-warning-ink)' }}>
+                {sub.status === 'preview'
+                  ? 'Switch between plans below freely before submitting payment. No paid charges have been settled.'
+                  : 'Your manual payment reference is queued for Super Admin verification.'}
               </div>
             </div>
           )}
-
-          {sub.priceLockedUntil && (
-            <div className="card" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem' }}>
-              <Lock size={15} style={{ color: '#0f766e' }} />
-              <span>Annual price locked until <strong>{new Date(sub.priceLockedUntil).toLocaleDateString()}</strong>.</span>
-            </div>
-          )}
-
-          <div className="grid-4" style={{ marginBottom: 18 }}>
-            {renderQuota('Active Branches', sub.usage.branches.used, sub.usage.branches.limit)}
-            {renderQuota('Active Staff', sub.usage.staff.used, sub.usage.staff.limit)}
-            {renderQuota('Active Members', sub.usage.members.used, sub.usage.members.limit)}
-            {renderQuota('Storage Used', sub.usage.storageMb.used, sub.usage.storageMb.limit, ' MB')}
-          </div>
 
           <div className="card" style={{ marginBottom: 18 }}>
-            <div className="page-header" style={{ marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14, marginBottom: 18 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <ShieldCheck size={17} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
-                <h2 style={{ margin: 0, fontSize: '1.04rem' }}>Available Plans</h2>
+                <ShieldCheck size={18} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
+                <h2 style={{ margin: 0, fontSize: '1.08rem' }}>Compare & Switch Plans</h2>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  aria-label="Planned branches"
-                  value={branchCount}
-                  onChange={(e) => setBranchCount(Math.max(1, Number(e.target.value) || 1))}
-                  style={{ width: 64 }}
-                />
-                <button type="button" className={`btn btn-sm ${billingToggle === 'monthly' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setBillingToggle('monthly')}>Monthly</button>
-                <button type="button" className={`btn btn-sm ${billingToggle === 'annual' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setBillingToggle('annual')}>Annual (10 mo)</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: 'var(--slate-600)' }}>
+                  <span>Branches</span>
+                  <div className="stepper" role="group" aria-label="Branch count">
+                    <button type="button" className="stepper-btn" disabled={branchCount <= 1} onClick={() => setBranchCount((c) => Math.max(1, c - 1))}>−</button>
+                    <span className="stepper-value">{branchCount}</span>
+                    <button type="button" className="stepper-btn" disabled={branchCount >= 50} onClick={() => setBranchCount((c) => Math.min(50, c + 1))}>+</button>
+                  </div>
+                </div>
+                <div className="segmented-control" role="tablist" aria-label="Billing interval">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={billingToggle === 'monthly'}
+                    className={`segmented-btn ${billingToggle === 'monthly' ? 'is-active' : ''}`}
+                    onClick={() => setBillingToggle('monthly')}
+                  >
+                    Monthly
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={billingToggle === 'annual'}
+                    className={`segmented-btn ${billingToggle === 'annual' ? 'is-active' : ''}`}
+                    onClick={() => setBillingToggle('annual')}
+                  >
+                    <span>Annual</span>
+                    <span className="segmented-save-tag">2 mo free</span>
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="grid-3">
+
+            <div className="plan-tier-grid">
               {plans.map((p) => {
-                const isCurrent = p.id === sub.plan.id;
                 const quote = calculateSubscriptionQuote({
                   monthlyBaseCentavos: p.monthlyPriceCentavos,
                   annualBaseCentavos: p.annualPriceCentavos,
@@ -267,68 +327,112 @@ export function SubscriptionPage() {
                   extraBranchMonthlyCentavos: p.additionalBranchPriceCentavos,
                   extraBranchAnnualCentavos: p.additionalBranchAnnualCentavos,
                   billingPeriod: billingToggle,
-                  branchCount: p.maxBranches !== null ? Math.min(branchCount, p.maxBranches) : branchCount,
+                  branchCount,
                   currencyCode: p.currencyCode,
                 });
+                const isCurrent = p.id === sub.plan.id && billingToggle === sub.billingPeriod;
+                const featured = p.code === 'multi_branch';
+                const highlights = PLAN_HIGHLIGHTS[p.code] ?? [
+                  `Included: ${p.includedBranches} branch(es)`,
+                  `Storage: ${p.maxStorageMb ? `${p.maxStorageMb} MB` : 'Unlimited'}`,
+                  `Analytics: ${p.analyticsTier}`,
+                  `Support: ${p.supportSlaLabel ?? p.supportLevel}`,
+                ];
+
                 return (
-                  <div
+                  <article
                     key={p.id}
-                    style={{
-                      border: isCurrent ? '2px solid var(--primary-700)' : '1px solid var(--border)',
-                      borderRadius: 10,
-                      padding: 14,
-                      background: isCurrent ? '#eff6ff' : '#fff',
-                    }}
+                    className={`plan-tier-card ${featured ? 'is-featured' : ''} ${isCurrent ? 'is-current' : ''}`}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <strong>{p.name}</strong>
-                      {isCurrent && <StatusChip tone="info" label="Current" />}
-                    </div>
-                    <div style={{ fontSize: '1.15rem', fontWeight: 800 }}>
-                      {formatCentavos(quote.totalDueCentavos, p.currencyCode)}/{billingToggle === 'annual' ? 'yr' : 'mo'}
-                    </div>
-                    {billingToggle === 'annual' && (
-                      <div style={{ fontSize: '0.76rem', color: '#0f766e', marginBottom: 6 }}>
-                        Save {formatCentavos(quote.annualSavingsCentavos, p.currencyCode)}/yr
+                    <div className="plan-card-header">
+                      <div>
+                        <div className="plan-card-eyebrow">{featured ? 'Most Popular' : p.code.replace('_', ' ')}</div>
+                        <h3 className="plan-card-title">{p.name}</h3>
+                        <p className="plan-card-desc">{p.description || 'Full GYMPULSE Studio access.'}</p>
                       </div>
-                    )}
-                    <div style={{ fontSize: '0.78rem', color: 'var(--slate-600)', marginBottom: 10 }}>
-                      {p.description}
+                      {isCurrent ? (
+                        <StatusChip tone="success" label="Current" />
+                      ) : p.pricingStatus === 'provisional' ? (
+                        <StatusChip tone="warning" label="Provisional" />
+                      ) : null}
                     </div>
-                    {isOwner && !isCurrent && (
-                      <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleSelectPlan(p.code)}>
-                        {sub.status === 'active' ? 'Request Switch' : 'Select Plan'}
+
+                    <div className="plan-price-row">
+                      <div className="plan-price-main">
+                        <span className="plan-price-amount">
+                          {p.monthlyPriceCentavos !== null ? formatCentavos(quote.totalDueCentavos, p.currencyCode) : 'TBD'}
+                        </span>
+                        <span className="plan-price-unit">/ {billingToggle === 'annual' ? 'year' : 'month'}</span>
+                      </div>
+                      <div className="plan-price-sub">
+                        {billingToggle === 'annual' && p.monthlyPriceCentavos !== null
+                          ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo`
+                          : `${p.includedBranches} included branch(es)${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
+                      </div>
+                      {billingToggle === 'annual' && quote.annualSavingsCentavos > 0 && (
+                        <span className="plan-savings-note">
+                          Save {formatCentavos(quote.annualSavingsCentavos, p.currencyCode)}/yr
+                        </span>
+                      )}
+                    </div>
+
+                    <ul className="plan-spec-list">
+                      {highlights.map((item) => (
+                        <li key={item} className="plan-spec-item">
+                          <Check size={15} strokeWidth={2.5} aria-hidden="true" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div className="plan-card-footer">
+                      <button
+                        type="button"
+                        className={`btn ${featured && !isCurrent ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ width: '100%' }}
+                        disabled={busy || !isOwner || isCurrent}
+                        onClick={() => void handleSelectPlan(p.code)}
+                      >
+                        {isCurrent
+                          ? 'Active Selection'
+                          : sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'trialing'
+                            ? `Switch to ${p.name}`
+                            : `Request ${p.name}`}
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  </article>
                 );
               })}
             </div>
           </div>
 
-          {isOwner && (sub.status === 'preview' || sub.status === 'trialing') && (
+          {isOwner && (sub.status === 'preview' || sub.status === 'trialing' || sub.status === 'pending_payment') && (
             <form
               className="card"
               style={{ marginBottom: 18 }}
               onSubmit={(e: FormEvent) => {
                 e.preventDefault();
+                if (payRef.trim().length < 2) return;
                 setConfirmPayOpen(true);
               }}
             >
-              <h2 style={{ marginTop: 0, fontSize: '1.04rem' }}>Submit Manual Payment for Activation</h2>
-              <div className="form-grid">
+              <h2 style={{ marginTop: 0, fontSize: '1.04rem' }}>Submit Manual Payment Reference</h2>
+              <p style={{ marginTop: 0, fontSize: '0.84rem', color: 'var(--slate-600)' }}>
+                Launch billing uses manual confirmation. Paid entitlements activate only after Super Admin verifies your receipt.
+              </p>
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr auto', alignItems: 'end' }}>
                 <div className="field">
-                  <label htmlFor="pay-ref">Payment Reference (Bank / GCash / Maya)</label>
-                  <input id="pay-ref" value={payRef} onChange={(e) => setPayRef(e.target.value)} required minLength={2} placeholder="e.g. BPI-2026-000123" />
+                  <label htmlFor="pay-ref">Payment Reference #</label>
+                  <input id="pay-ref" value={payRef} onChange={(e) => setPayRef(e.target.value)} required placeholder="e.g. GCASH-2026-8831" />
                 </div>
                 <div className="field">
                   <label htmlFor="pay-notes">Notes (optional)</label>
-                  <input id="pay-notes" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+                  <input id="pay-notes" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} placeholder="Bank / sender name" />
                 </div>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  <Send size={14} aria-hidden="true" /> Submit Reference
+                </button>
               </div>
-              <button type="submit" className="btn btn-primary btn-sm" style={{ marginTop: 10 }} disabled={busy}>
-                Submit for Manual Activation
-              </button>
             </form>
           )}
 
@@ -337,9 +441,14 @@ export function SubscriptionPage() {
               <h2 style={{ marginTop: 0, fontSize: '1.04rem' }}>Available Add-Ons</h2>
               <div className="grid-2">
                 {addons.map((a) => (
-                  <div key={a.id} style={{ padding: 10, borderRadius: 8, border: '1px solid var(--slate-200)', fontSize: '0.84rem' }}>
-                    <strong>{a.name}</strong> · {a.monthlyPriceCentavos !== null ? formatCentavos(a.monthlyPriceCentavos, a.currencyCode) : 'TBD'} ({a.billingFrequency})
-                    {a.description && <div style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>{a.description}</div>}
+                  <div key={a.id} style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface-subtle)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <strong>{a.name}</strong>
+                      <StatusChip tone="neutral" label={a.annualDiscountEligible ? 'Annual disc. ok' : 'Direct cost'} />
+                    </div>
+                    <p style={{ margin: '6px 0 0', fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+                      {a.description || a.addonType}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -348,14 +457,14 @@ export function SubscriptionPage() {
 
           {sub.history && sub.history.length > 0 && (
             <div className="card" style={{ marginBottom: 18 }}>
-              <h2 style={{ marginTop: 0, fontSize: '1.04rem' }}>Subscription History & Snapshots</h2>
+              <h2 style={{ marginTop: 0, fontSize: '1.04rem' }}>Subscription History</h2>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>Date</th>
                       <th>Event</th>
-                      <th>Plan</th>
+                      <th>Plan Change</th>
                       <th>Status</th>
                       <th>Reason</th>
                     </tr>
@@ -363,11 +472,11 @@ export function SubscriptionPage() {
                   <tbody>
                     {sub.history.map((h) => (
                       <tr key={h.id}>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{new Date(h.createdAt).toLocaleString()}</td>
+                        <td className="tabular-nums">{new Date(h.createdAt).toLocaleString()}</td>
                         <td><code>{h.eventType}</code></td>
-                        <td>{h.toPlanCode ?? '—'}</td>
-                        <td>{h.toStatus ?? '—'}</td>
-                        <td style={{ fontSize: '0.8rem', color: 'var(--slate-600)' }}>{h.reason ?? '—'}</td>
+                        <td>{h.fromPlanCode ?? '—'} → <strong>{h.toPlanCode ?? '—'}</strong></td>
+                        <td><StatusChip tone="neutral" label={h.toStatus ?? h.fromStatus ?? '—'} /></td>
+                        <td style={{ fontSize: '0.82rem', color: 'var(--slate-600)' }}>{h.reason ?? '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -386,57 +495,76 @@ export function SubscriptionPage() {
             setConfirmTicketOpen(true);
           }}
         >
-          <h2 style={{ marginTop: 0, fontSize: '1.04rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Send size={16} aria-hidden="true" /> Contact Support
+          <h2 style={{ marginTop: 0, fontSize: '1.04rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+            <LifeBuoy size={17} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
+            <span>Submit Support Ticket</span>
           </h2>
-          <div className="field">
-            <label htmlFor="st-subject">Subject</label>
-            <input id="st-subject" value={subject} onChange={(e) => setSubject(e.target.value)} required minLength={4} />
-          </div>
-          <div className="form-grid" style={{ marginTop: 10 }}>
+          <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
             <div className="field">
-              <label htmlFor="st-cat">Category</label>
-              <select id="st-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
-                <option value="general">General</option>
-                <option value="subscription">Subscription</option>
-                <option value="billing">Billing</option>
-                <option value="technical">Technical</option>
-              </select>
+              <label htmlFor="t-subj">Subject</label>
+              <input id="t-subj" value={subject} onChange={(e) => setSubject(e.target.value)} required minLength={4} placeholder="Need help with plan upgrade" />
             </div>
             <div className="field">
-              <label htmlFor="st-prio">Priority</label>
-              <select id="st-prio" value={priority} onChange={(e) => setPriority(e.target.value as typeof priority)}>
-                <option value="low">Low</option>
-                <option value="normal">Normal</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
+              <label htmlFor="t-cat">Category</label>
+              <select id="t-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="general">General</option>
+                <option value="subscription">Subscription & Billing</option>
+                <option value="qr">QR & Attendance</option>
+                <option value="finance">Payments & Reports</option>
+                <option value="sms">SMS Reminders</option>
               </select>
             </div>
           </div>
           <div className="field" style={{ marginTop: 10 }}>
-            <label htmlFor="st-desc">Message</label>
-            <textarea id="st-desc" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} required minLength={10} />
+            <label htmlFor="t-prio">Priority</label>
+            <select id="t-prio" value={priority} onChange={(e) => setPriority(e.target.value as typeof priority)}>
+              <option value="low">Low</option>
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
           </div>
-          <button type="submit" className="btn btn-primary btn-sm" style={{ marginTop: 12 }} disabled={busy}>Submit Ticket</button>
+          <div className="field" style={{ marginTop: 10 }}>
+            <label htmlFor="t-desc">Description</label>
+            <textarea id="t-desc" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} required minLength={10} />
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ marginTop: 12 }} disabled={busy}>
+            <Send size={14} aria-hidden="true" /> Submit Ticket
+          </button>
         </form>
 
         <div className="card">
-          <h2 style={{ marginTop: 0, fontSize: '1.04rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <LifeBuoy size={16} aria-hidden="true" /> Your Support Tickets ({tickets.length})
-          </h2>
+          <h2 style={{ marginTop: 0, fontSize: '1.04rem' }}>Your Support Tickets ({tickets.length})</h2>
           {tickets.length === 0 ? (
-            <EmptyState icon={LifeBuoy} title="No tickets yet" description="Requests sent to GYMPULSE Support appear here." />
+            <EmptyState icon={LifeBuoy} title="No tickets yet" description="Billing and technical requests appear here." />
           ) : (
-            <div style={{ display: 'grid', gap: 8 }}>
-              {tickets.map((t) => (
-                <div key={t.id} style={{ padding: 10, borderRadius: 8, border: '1px solid var(--slate-200)', fontSize: '0.84rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <strong>{t.subject}</strong>
-                    <StatusChip tone={t.status === 'resolved' || t.status === 'closed' ? 'success' : 'warning'} label={t.status} />
-                  </div>
-                  {t.resolutionNote && <div style={{ fontSize: '0.78rem', color: 'var(--primary-700)', marginTop: 4 }}>{t.resolutionNote}</div>}
-                </div>
-              ))}
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Subject</th>
+                    <th>Status</th>
+                    <th>Priority</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tickets.map((t) => (
+                    <tr key={t.id}>
+                      <td>
+                        <strong>{t.subject}</strong>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--slate-500)' }}>{t.category}</div>
+                      </td>
+                      <td>
+                        <StatusChip
+                          tone={t.status === 'resolved' || t.status === 'closed' ? 'success' : t.status === 'in_progress' ? 'info' : 'warning'}
+                          label={t.status}
+                        />
+                      </td>
+                      <td>{t.priority}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -445,7 +573,7 @@ export function SubscriptionPage() {
       <ConfirmDialog
         open={confirmPayOpen}
         title="Submit payment reference?"
-        description={`Set subscription to pending_payment with reference "${payRef}"? Paid entitlements activate only after Super Admin confirms receipt.`}
+        description={`Submit reference "${payRef}" for Super Admin review. Paid entitlements activate only once confirmed.`}
         confirmLabel="Submit Reference"
         busy={busy}
         onConfirm={() => void handleSubmitPayment()}
@@ -455,8 +583,8 @@ export function SubscriptionPage() {
       <ConfirmDialog
         open={confirmTicketOpen}
         title="Submit support ticket?"
-        description="Your ticket will be visible to your organization and GYMPULSE Support."
-        confirmLabel="Send"
+        description="Send this request to the GYMPULSE platform support team?"
+        confirmLabel="Send Ticket"
         busy={busy}
         onConfirm={() => void executeTicket()}
         onCancel={() => setConfirmTicketOpen(false)}

@@ -509,6 +509,13 @@ export const activateOrgSubscriptionSchema = z
   })
   .strict();
 
+export const deleteSubscriptionPlanSchema = z
+  .object({
+    reassignToPlanId: z.string().uuid().optional(),
+    reason: z.string().trim().min(10, 'Deletion reason must be at least 10 characters').max(500),
+  })
+  .strict();
+
 export const recordSubscriptionBillingSchema = z
   .object({
     recordType: z.enum(['invoice', 'payment', 'credit', 'failed_payment', 'adjustment']),

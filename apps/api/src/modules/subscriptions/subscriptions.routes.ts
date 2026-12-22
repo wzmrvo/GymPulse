@@ -2,6 +2,7 @@ import {
   activateOrgSubscriptionSchema,
   assignOrgSubscriptionSchema,
   calculateSubscriptionQuote,
+  deleteSubscriptionPlanSchema,
   grantOrgAddonSchema,
   recordSubscriptionBillingSchema,
   submitManualPaymentRequestSchema,
@@ -525,6 +526,131 @@ adminSubscriptionsRoutes.patch(
       return mapped;
     });
     return c.json({ data: dto }, 200);
+  },
+);
+
+adminSubscriptionsRoutes.delete(
+  '/plans/:id',
+  requireAdminPermission('subscriptions.write'),
+  requireCsrf,
+  rateLimit('admin_write', 30),
+  async (c) => {
+    const auth = c.get('auth');
+    const id = c.req.param('id');
+    if (!/^[0-9a-fA-F-]{36}$/.test(id)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid subscription plan ID');
+    }
+    const input = deleteSubscriptionPlanSchema.parse(await c.req.json());
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const result = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const planRes = await tx.query<PlanRow>(
+        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE id = $1 LIMIT 1`,
+        [id],
+      );
+      if (!planRes.rows[0]) {
+        throw new AppError(404, 'NOT_FOUND', 'Subscription plan not found');
+      }
+      const targetPlan = mapPlanRow(planRes.rows[0]);
+
+      const assignedRes = await tx.query<{
+        id: string;
+        organization_id: string;
+        status: string;
+        billing_period: 'monthly' | 'annual';
+        selected_branch_count: number;
+      }>(
+        `SELECT id, organization_id, status, billing_period, selected_branch_count
+           FROM organization_subscriptions
+          WHERE plan_id = $1`,
+        [id],
+      );
+      const assignedRows = assignedRes.rows;
+
+      if (assignedRows.length > 0) {
+        if (!input.reassignToPlanId) {
+          throw new AppError(
+            409,
+            'PLAN_IN_USE',
+            `${assignedRows.length} organization(s) currently use "${targetPlan.name}". Select a replacement plan to migrate them before deleting.`,
+          );
+        }
+        if (input.reassignToPlanId === id) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Replacement plan must be different from the plan being deleted',
+          );
+        }
+        const replacementRes = await tx.query<PlanRow>(
+          `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE id = $1 AND status = 'active' LIMIT 1`,
+          [input.reassignToPlanId],
+        );
+        if (!replacementRes.rows[0]) {
+          throw new AppError(404, 'NOT_FOUND', 'Replacement active subscription plan not found');
+        }
+        const replacementPlan = mapPlanRow(replacementRes.rows[0]);
+
+        await tx.query(
+          `UPDATE organization_subscriptions
+              SET plan_id = $2,
+                  updated_by = $3,
+                  updated_at = now()
+            WHERE plan_id = $1`,
+          [id, input.reassignToPlanId, auth.userId],
+        );
+
+        for (const row of assignedRows) {
+          await recordSubscriptionHistory(tx, {
+            organizationId: row.organization_id,
+            subscriptionId: row.id,
+            eventType: 'plan_migrated_on_delete',
+            fromPlanCode: targetPlan.code,
+            toPlanCode: replacementPlan.code,
+            fromStatus: row.status as never,
+            toStatus: row.status as never,
+            billingPeriod: row.billing_period,
+            branchCount: row.selected_branch_count,
+            reason: input.reason,
+            actorUserId: auth.userId,
+          });
+        }
+      }
+
+      await tx.query(`DELETE FROM subscription_plans WHERE id = $1`, [id]);
+
+      await writeAuditEvent(tx, {
+        organizationId: null,
+        isPlatformEvent: true,
+        actorUserId: auth.userId,
+        actorRole: 'super_admin',
+        action: 'super_admin.subscription_plan_deleted',
+        entityType: 'subscription_plan',
+        entityId: id,
+        reason: input.reason,
+        beforeJson: {
+          code: targetPlan.code,
+          name: targetPlan.name,
+          monthlyPriceCentavos: targetPlan.monthlyPriceCentavos,
+          annualPriceCentavos: targetPlan.annualPriceCentavos,
+          status: targetPlan.status,
+        },
+        afterJson: {
+          reassignedOrganizations: assignedRows.length,
+          reassignToPlanId: input.reassignToPlanId ?? null,
+        },
+        requestId,
+      });
+
+      return {
+        deletedId: id,
+        code: targetPlan.code,
+        reassignedOrganizations: assignedRows.length,
+      };
+    });
+
+    return c.json({ data: result }, 200);
   },
 );
 

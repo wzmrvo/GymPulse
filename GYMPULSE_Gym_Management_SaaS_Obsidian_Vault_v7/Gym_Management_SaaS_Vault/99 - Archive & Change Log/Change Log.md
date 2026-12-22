@@ -5,6 +5,16 @@ type: changelog
 
 # Change Log
 
+## 2026-12-22 — M8: Three-Tier Subscriptions, Pricing, Entitlements & Preview
+
+Implemented the consolidated 3-tier subscription platform (**Solo Gym**, **Multi-Branch**, **Enterprise**; provisional pricing, full Super Admin authority to add/edit/archive any plan):
+
+- **Database (`0011_subscriptions_three_tier_provisioning.sql` + grants):** Applied on Neon SG (`spring-band-15549061`). Extended `subscription_plans`, `organization_subscriptions` (9 lifecycle states incl. `preview` & `pending_payment`, `pricing_snapshot_json`, `price_locked_until`, `idempotency_key`), and `subscription_addons` (`sms_credits`, `annual_discount_eligible`). Migrated & archived legacy `local`/`growth`/`network`/`global` plans. Added append-only tenant-RLS table #32 **`subscription_history`** (`ENABLE + FORCE ROW LEVEL SECURITY`, `SELECT/INSERT` only for `gympulse_app`) and `public_subscription_catalog_get()`.
+- **Shared & Backend:** Added 10-month annual billing, branch quote, monthly-to-annual credit, and mid-cycle annual branch proration helpers (`packages/shared/src/domain-math.ts`). Added `GET /api/v1/public/plans`, idempotent `preview` registration (`registrationKey`), `PATCH /api/v1/subscription/selection`, `POST /api/v1/subscription/submit-payment-request`, `PATCH /api/v1/admin/subscriptions/plans/:id/status`, and `POST /api/v1/admin/subscriptions/organizations/:orgId/activate`. Gated `POST /branches/:id/transfer-members` and derived `insightsLevel` (`solo_value` / `basic` / `advanced`) + `valueReport` while keeping CSV export & post-expiry reads open on all plans.
+- **Frontend:** Added `/pricing` (`PublicPricingPreviewPage.tsx`) with dynamic branch calculator & labeled Demo Studio preview; updated `RegisterGymPage.tsx`, `SubscriptionPage.tsx`, `Layout.tsx` (preview/pending banner), `App.tsx`, `LoginPage.tsx`, `PublicGymDirectoryPage.tsx`, and upgraded `AdminSubscriptionsPage.tsx` (3 tabs: Plans & Organizations w/ Add New Plan + Archive/Restore + Confirm & Activate modal; Add-Ons & Discounts; Feature Matrix).
+- **Verified:** `pnpm typecheck` (shared, api Node+Worker, web), `pnpm lint:boundaries` (11 modules, 0 violations), `pnpm test:unit` (22/22), `pnpm test:rls` (M1–M7: 6/6 files, 33/33 tests incl. 32/32 FORCE-RLS tables; M8: 6/6 tests), `pnpm build` (exit 0), and `http://localhost:5173/api/v1/health` (HTTP 200, `db: connected`).
+- **Open / Provisional:** Final commercial sign-off for PHP prices, extra-branch rates, exact Multi-Branch custom role limits, mid-year downgrade/annual refund rules, and optional audit-log retention window filtering in `audit.routes.ts`.
+
 ## 2026-12-22 (pricing)
 
 Added [[../05 - Monetization/Subscription Pricing Proposal PHP]]: proposed peso prices per tier (Local P1,290, Growth P2,490, Network P5,990, Enterprise from P21,590), add-ons, what each plan contains, retention levers, unit economics, risks. Checked against G1 to G7. Added D-043 to D-047. Status: awaiting owner approval and owner interviews.
