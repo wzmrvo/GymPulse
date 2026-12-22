@@ -84,10 +84,34 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
     await next();
   });
 
+  const allowedOrigins = opts.config.webOrigin
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   app.use(
     '/api/*',
     cors({
-      origin: opts.config.webOrigin,
+      origin: (origin) => {
+        if (!origin) return allowedOrigins[0] ?? '';
+        const norm = origin.replace(/\/+$/, '');
+        if (allowedOrigins.includes(norm)) return norm;
+        if (opts.config.appEnv === 'development') {
+          try {
+            const parsed = new URL(norm);
+            if (
+              parsed.protocol === 'http:' &&
+              (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+              (parsed.port === '5173' || parsed.port === '5174')
+            ) {
+              return norm;
+            }
+          } catch {
+            // reject malformed origin
+          }
+        }
+        return allowedOrigins[0] ?? '';
+      },
       credentials: true,
       allowHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'Idempotency-Key'],
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
