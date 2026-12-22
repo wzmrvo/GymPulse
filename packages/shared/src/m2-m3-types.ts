@@ -596,6 +596,7 @@ export type SubscriptionStatus =
   | 'active'
   | 'grace'
   | 'past_due'
+  | 'read_only'
   | 'suspended'
   | 'expired'
   | 'cancelled';
@@ -623,6 +624,13 @@ export interface SubscriptionPlanDto {
   maxActivePromoCodes: number | null;
   maxWinbackAutomations: number | null;
   auditLogRetentionDays: number | null;
+  extraBranchTiers?: Array<{ fromBranch: number; toBranch: number | null; monthlyCentavos: number }>;
+  perExtraBranch?: { seats: number; storageBytes: number; smsCredits: number };
+  includedStorageBytes?: number | null;
+  reportHistoryMonths?: number | null;
+  profileLimit?: number | null;
+  annualMonthsFree?: number;
+  priceVersion?: number;
   badgeLabel: string | null;
   badgeColor: string | null;
   badgePublicVisible: boolean;
@@ -654,9 +662,36 @@ export interface SubscriptionBillingRecordDto {
 export interface QuotaUsageDto {
   branches: { used: number; limit: number | null };
   staff: { used: number; limit: number | null };
-  members: { used: number; limit: number | null };
+  members: { used: number; limit: number | null; softCapPct?: number };
   storageMb: { used: number; limit: number | null };
+  storageBytes?: { used: number; limit: number | null; graceLimitBytes: number | null; usedGb: number; limitGb: number | null };
+  smsCredits?: { balance: number; monthlyAllowance: number; trialCap: number | null };
   storageAlertLevel: 'ok' | 'warning' | 'critical';
+  memberAlertLevel?: 'ok' | 'warning' | 'grace' | 'over';
+}
+
+export interface BillingNudgeDto {
+  id?: string;
+  nudgeKey: string;
+  triggerType: string;
+  savingsCentavos: number;
+  paidSoFarCentavos: number;
+  message: string;
+}
+
+export interface StaffAccessProfileDto {
+  id: string;
+  organizationId: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isLocked: boolean;
+  isSystem: boolean;
+  permissions: Record<string, { view?: boolean; create?: boolean; edit?: boolean; delete?: boolean; export?: boolean }>;
+  hiddenFields: string[];
+  branchScope: 'all' | 'assigned';
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SubscriptionHistoryDto {
@@ -695,6 +730,9 @@ export interface OrganizationSubscriptionDto {
   usage: QuotaUsageDto;
   billingRecords: SubscriptionBillingRecordDto[];
   history?: SubscriptionHistoryDto[];
+  priceVersion?: number;
+  reverseTrialActive?: boolean;
+  annualSavedCentavos?: number;
   updatedAt: string;
 }
 

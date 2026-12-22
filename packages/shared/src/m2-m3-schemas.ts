@@ -439,6 +439,26 @@ export const upsertSubscriptionPlanSchema = z
     maxActivePromoCodes: z.number().int().min(0).max(1000).nullable().optional(),
     maxWinbackAutomations: z.number().int().min(0).max(1000).nullable().optional(),
     auditLogRetentionDays: z.number().int().min(0).max(3650).nullable().optional(),
+    extraBranchTiers: z
+      .array(
+        z.object({
+          fromBranch: z.number().int().min(2).max(1000),
+          toBranch: z.number().int().min(2).max(1000).nullable(),
+          monthlyCentavos: z.number().int().min(0).max(500_000_000),
+        }),
+      )
+      .optional(),
+    perExtraBranch: z
+      .object({
+        seats: z.number().int().min(0).max(1000).default(0),
+        storageBytes: z.number().int().min(0).max(10_000_000_000_000).default(0),
+        smsCredits: z.number().int().min(0).max(100_000).default(0),
+      })
+      .optional(),
+    includedStorageBytes: z.number().int().min(0).max(100_000_000_000_000).nullable().optional(),
+    reportHistoryMonths: z.number().int().min(0).max(240).nullable().optional(),
+    profileLimit: z.number().int().min(1).max(100).nullable().optional(),
+    annualMonthsFree: z.number().int().min(0).max(6).optional(),
     badgeLabel: z.string().trim().max(60).nullable().optional(),
     badgeColor: z.string().trim().max(32).nullable().optional(),
     badgePublicVisible: z.boolean().default(false),
@@ -463,6 +483,7 @@ export const assignOrgSubscriptionSchema = z
       'active',
       'grace',
       'past_due',
+      'read_only',
       'suspended',
       'expired',
       'cancelled',
