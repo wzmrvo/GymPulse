@@ -15,6 +15,7 @@ import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
 import { writeAuditEvent } from '../administration/index.js';
+import { assertFeatureEntitlement } from '../subscriptions/index.js';
 
 export const relationshipsRoutes = new Hono<AppEnv>();
 
@@ -29,6 +30,7 @@ relationshipsRoutes.get('/', requireRoles('owner', 'branch_manager'), rateLimit(
   const db = c.get('db');
 
   const rows = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'brand_governance');
     const res = await tx.query<{
       id: string;
       parent_org_id: string;
@@ -97,6 +99,10 @@ relationshipsRoutes.post('/', requireRoles('owner'), requireCsrf, rateLimit('wri
   const db = c.get('db');
   const requestId = c.get('requestId');
 
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'brand_governance');
+  });
+
   // Resolve exact slug under platform lookup (returns only UUID if active org exists).
   const targetOrg = await db.withPlatformTx(async (tx) => {
     const res = await tx.query<{ id: string }>(
@@ -159,6 +165,7 @@ relationshipsRoutes.post('/:id/approve', requireRoles('owner'), requireCsrf, rat
   const requestId = c.get('requestId');
 
   await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'brand_governance');
     const relRes = await tx.query<{ id: string; parent_org_id: string; child_org_id: string; status: string }>(
       `SELECT id, parent_org_id, child_org_id, status
          FROM organization_relationships WHERE id = $1 LIMIT 1 FOR UPDATE`,
@@ -212,6 +219,7 @@ relationshipsRoutes.post('/:id/revoke', requireRoles('owner'), requireCsrf, rate
   const requestId = c.get('requestId');
 
   await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'brand_governance');
     const relRes = await tx.query<{ id: string; parent_org_id: string; child_org_id: string }>(
       `SELECT id, parent_org_id, child_org_id
          FROM organization_relationships WHERE id = $1 LIMIT 1 FOR UPDATE`,
@@ -268,6 +276,7 @@ relationshipsRoutes.patch(
     const requestId = c.get('requestId');
 
     await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      await assertFeatureEntitlement(tx, orgId, 'brand_governance');
       const relRes = await tx.query<{ id: string; parent_org_id: string; child_org_id: string }>(
         `SELECT id, parent_org_id, child_org_id
            FROM organization_relationships WHERE id = $1 LIMIT 1 FOR UPDATE`,
@@ -325,6 +334,7 @@ relationshipsRoutes.get('/:id/report', requireRoles('owner'), rateLimit('read', 
   const fromDate = c.req.query('fromDate') ?? addCalendarDays(toDate, -29);
 
   const rel = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'brand_governance');
     const res = await tx.query<{
       id: string;
       parent_org_id: string;

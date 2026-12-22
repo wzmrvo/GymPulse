@@ -14,8 +14,9 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PlanBadge, resolvePlanAccent } from '../components/PlanBadge';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
@@ -43,7 +44,7 @@ const PLAN_HIGHLIGHTS: Record<string, string[]> = {
 };
 
 export function SubscriptionPage() {
-  const { auth } = useAuth();
+  const { auth, refresh } = useAuth();
   const { showToast } = useToast();
   const [sub, setSub] = useState<OrganizationSubscriptionDto | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlanDto[]>([]);
@@ -99,7 +100,7 @@ export function SubscriptionPage() {
     void load();
   }, [load]);
 
-  const handleSelectPlan = async (planCode: string) => {
+  const handleSelectPlan = async (planCode: string, targetBranchCount: number) => {
     if (!isOwner || !sub) return;
     setBusy(true);
     setError('');
@@ -107,20 +108,21 @@ export function SubscriptionPage() {
       if (sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'trialing') {
         await apiRequest('/subscription/selection', {
           method: 'PATCH',
-          body: JSON.stringify({ planCode, billingPeriod: billingToggle, selectedBranchCount: branchCount }),
+          body: JSON.stringify({ planCode, billingPeriod: billingToggle, selectedBranchCount: targetBranchCount }),
         });
-        showToast(`Workspace selection updated to ${planCode} (${billingToggle}).`, 'success');
+        showToast(`Workspace updated: ${planCode} (${billingToggle}, ${targetBranchCount} branch${targetBranchCount === 1 ? '' : 'es'}).`, 'success');
       } else {
         await apiRequest('/subscription/request-change', {
           method: 'POST',
           body: JSON.stringify({
             requestedPlanCode: planCode,
-            message: `Requested switch to ${planCode} (${billingToggle}, ${branchCount} branch(es)).`,
+            message: `Requested switch to ${planCode} (${billingToggle}, ${targetBranchCount} branch(es)).`,
           }),
         });
         showToast('Plan change request sent to Super Admin.', 'success');
       }
       await load();
+      await refresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to update plan selection');
     } finally {
@@ -145,6 +147,7 @@ export function SubscriptionPage() {
       setPayNotes('');
       setConfirmPayOpen(false);
       await load();
+      await refresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to submit payment request');
       setConfirmPayOpen(false);
@@ -166,6 +169,7 @@ export function SubscriptionPage() {
       setDescription('');
       setConfirmTicketOpen(false);
       await load();
+      await refresh();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to submit ticket');
       setConfirmTicketOpen(false);
@@ -230,12 +234,7 @@ export function SubscriptionPage() {
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span
-                  className="plan-card-badge"
-                  style={{ background: sub.plan.badgeColor ?? '#0066FF', color: '#ffffff' }}
-                >
-                  {sub.plan.badgeLabel ?? sub.plan.name}
-                </span>
+                <PlanBadge code={sub.plan.code} label={sub.plan.badgeLabel ?? sub.plan.name} color={sub.plan.badgeColor} size="md" />
                 <StatusChip
                   tone={
                     sub.status === 'active' || sub.status === 'trialing'
@@ -320,6 +319,9 @@ export function SubscriptionPage() {
 
             <div className="plan-tier-grid">
               {plans.map((p) => {
+                const effectiveBranches =
+                  p.maxBranches !== null ? Math.min(branchCount, p.maxBranches) : branchCount;
+                const exceedsPlanMax = p.maxBranches !== null && branchCount > p.maxBranches;
                 const quote = calculateSubscriptionQuote({
                   monthlyBaseCentavos: p.monthlyPriceCentavos,
                   annualBaseCentavos: p.annualPriceCentavos,
@@ -327,11 +329,15 @@ export function SubscriptionPage() {
                   extraBranchMonthlyCentavos: p.additionalBranchPriceCentavos,
                   extraBranchAnnualCentavos: p.additionalBranchAnnualCentavos,
                   billingPeriod: billingToggle,
-                  branchCount,
+                  branchCount: effectiveBranches,
                   currencyCode: p.currencyCode,
                 });
-                const isCurrent = p.id === sub.plan.id && billingToggle === sub.billingPeriod;
-                const featured = p.code === 'multi_branch';
+                const isSamePlan = p.id === sub.plan.id;
+                const isCurrent =
+                  isSamePlan &&
+                  billingToggle === sub.billingPeriod &&
+                  effectiveBranches === sub.selectedBranchCount;
+                const accent = resolvePlanAccent(p.code, p.badgeColor);
                 const highlights = PLAN_HIGHLIGHTS[p.code] ?? [
                   `Included: ${p.includedBranches} branch(es)`,
                   `Storage: ${p.maxStorageMb ? `${p.maxStorageMb} MB` : 'Unlimited'}`,
@@ -342,20 +348,17 @@ export function SubscriptionPage() {
                 return (
                   <article
                     key={p.id}
-                    className={`plan-tier-card ${featured ? 'is-featured' : ''} ${isCurrent ? 'is-current' : ''}`}
+                    className={`plan-tier-card plan-tier-card-accent ${isCurrent ? 'is-current' : ''}`}
+                    style={{ '--plan-accent': accent.badgeBackground } as CSSProperties}
                   >
                     <div className="plan-card-header">
                       <div>
-                        <div className="plan-card-eyebrow">{featured ? 'Most Popular' : p.code.replace('_', ' ')}</div>
+                        <div className="plan-card-eyebrow">{p.code.replace('_', ' ')}</div>
                         <h3 className="plan-card-title">{p.name}</h3>
-                        <p className="plan-card-desc">{p.description || 'Full GYMPULSE Studio access.'}</p>
                       </div>
-                      {isCurrent ? (
-                        <StatusChip tone="success" label="Current" />
-                      ) : p.pricingStatus === 'provisional' ? (
-                        <StatusChip tone="warning" label="Provisional" />
-                      ) : null}
+                      <PlanBadge code={p.code} label={p.badgeLabel ?? p.name} color={p.badgeColor} />
                     </div>
+                    <p className="plan-card-desc">{p.description || 'Full GYMPULSE Studio access.'}</p>
 
                     <div className="plan-price-row">
                       <div className="plan-price-main">
@@ -365,9 +368,11 @@ export function SubscriptionPage() {
                         <span className="plan-price-unit">/ {billingToggle === 'annual' ? 'year' : 'month'}</span>
                       </div>
                       <div className="plan-price-sub">
-                        {billingToggle === 'annual' && p.monthlyPriceCentavos !== null
-                          ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo`
-                          : `${p.includedBranches} included branch(es)${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
+                        {exceedsPlanMax
+                          ? `Max ${p.maxBranches} location (single-branch plan)`
+                          : billingToggle === 'annual' && p.monthlyPriceCentavos !== null
+                            ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo`
+                            : `${p.includedBranches} included branch(es)${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
                       </div>
                       {billingToggle === 'annual' && quote.annualSavingsCentavos > 0 && (
                         <span className="plan-savings-note">
@@ -379,7 +384,7 @@ export function SubscriptionPage() {
                     <ul className="plan-spec-list">
                       {highlights.map((item) => (
                         <li key={item} className="plan-spec-item">
-                          <Check size={15} strokeWidth={2.5} aria-hidden="true" />
+                          <Check size={15} strokeWidth={2.5} style={{ color: accent.checkColor }} aria-hidden="true" />
                           <span>{item}</span>
                         </li>
                       ))}
@@ -388,16 +393,21 @@ export function SubscriptionPage() {
                     <div className="plan-card-footer">
                       <button
                         type="button"
-                        className={`btn ${featured && !isCurrent ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{ width: '100%' }}
+                        className={`btn ${isCurrent ? 'btn-secondary' : 'btn-primary'}`}
+                        style={{
+                          width: '100%',
+                          ...(!isCurrent ? { background: accent.badgeBackground, borderColor: 'transparent' } : {}),
+                        }}
                         disabled={busy || !isOwner || isCurrent}
-                        onClick={() => void handleSelectPlan(p.code)}
+                        onClick={() => void handleSelectPlan(p.code, effectiveBranches)}
                       >
                         {isCurrent
                           ? 'Active Selection'
-                          : sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'trialing'
-                            ? `Switch to ${p.name}`
-                            : `Request ${p.name}`}
+                          : isSamePlan && (sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'trialing')
+                            ? `Update to ${effectiveBranches} Branch${effectiveBranches === 1 ? '' : 'es'} (${billingToggle})`
+                            : sub.status === 'preview' || sub.status === 'pending_payment' || sub.status === 'trialing'
+                              ? `Switch to ${p.name}`
+                              : `Request ${p.name}`}
                       </button>
                     </div>
                   </article>

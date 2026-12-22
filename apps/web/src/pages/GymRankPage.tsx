@@ -5,16 +5,18 @@ import type {
 } from '@gympulse/shared';
 import {
   Activity,
-  BadgeCheck,
   MapPin,
   Settings,
   ShieldCheck,
+  Sliders,
   Trophy,
   Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { VerifiedCheck } from '../components/PlanBadge';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
+import { useAuth } from '../context/AuthContext';
 import { ApiClientError, apiRequest } from '../lib/api';
 
 const PERIODS: Array<[GymRankPeriod, string]> = [
@@ -32,6 +34,8 @@ const CATEGORIES: Array<[GymRankCategory, string]> = [
 ];
 
 export function GymRankPage() {
+  const { auth } = useAuth();
+  const isSuperAdmin = auth?.role === 'super_admin';
   const [period, setPeriod] = useState<GymRankPeriod>('monthly');
   const [category, setCategory] = useState<GymRankCategory>('visits');
   const [board, setBoard] = useState<GymRankLeaderboardDto | null>(null);
@@ -63,10 +67,17 @@ export function GymRankPage() {
             Platform-wide gym competition using verified non-test check-in aggregates only. Zero member PII shared.
           </p>
         </div>
-        <Link to="/organization" className="btn btn-secondary btn-sm">
-          <Settings size={14} aria-hidden="true" />
-          <span>Customize Gym Profile</span>
-        </Link>
+        {isSuperAdmin ? (
+          <Link to="/admin/config" className="btn btn-secondary btn-sm">
+            <Sliders size={14} aria-hidden="true" />
+            <span>Rank Rules & Disputes</span>
+          </Link>
+        ) : (
+          <Link to="/organization" className="btn btn-secondary btn-sm">
+            <Settings size={14} aria-hidden="true" />
+            <span>Customize Gym Profile</span>
+          </Link>
+        )}
       </div>
 
       <ErrorBanner message={error} />
@@ -132,7 +143,12 @@ export function GymRankPage() {
                     of {board.totalParticipatingGyms} participating gym(s)
                   </span>
                   {board.currentOrgEntry.verified && (
-                    <StatusChip tone="success" icon={BadgeCheck} label="Verified" />
+                    <VerifiedCheck
+                      code={board.currentOrgEntry.planCode}
+                      color={board.currentOrgEntry.badgeColor}
+                      label={board.currentOrgEntry.planName}
+                      size={20}
+                    />
                   )}
                 </div>
               </div>
@@ -246,10 +262,15 @@ export function GymRankPage() {
                         <div style={{ minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                             <strong style={{ fontSize: '1.02rem' }}>{entry.name}</strong>
-                            {entry.isCurrentOrg && <StatusChip tone="info" label="You" />}
                             {entry.verified && (
-                              <StatusChip tone="success" icon={BadgeCheck} label="Verified" />
+                              <VerifiedCheck
+                                code={entry.planCode}
+                                color={entry.badgeColor}
+                                label={entry.planName}
+                                size={18}
+                              />
                             )}
+                            {entry.isCurrentOrg && <StatusChip tone="info" label="You" />}
                           </div>
                           <div
                             style={{

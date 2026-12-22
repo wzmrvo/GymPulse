@@ -16,6 +16,7 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
+import { UpgradeGateCard } from '../components/UpgradeGateCard';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError, apiRequest } from '../lib/api';
@@ -47,8 +48,14 @@ export function RelationshipsPage() {
   const [busy, setBusy] = useState(false);
 
   const isOwner = auth?.role === 'owner';
+  const hasBrandGovernance =
+    !auth?.subscription || Boolean(auth.subscription.entitlements.brand_governance);
 
   const load = useCallback(async () => {
+    if (!hasBrandGovernance) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -59,11 +66,41 @@ export function RelationshipsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [hasBrandGovernance]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (!hasBrandGovernance) {
+    return (
+      <div>
+        <div className="page-header">
+          <div>
+            <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              <GitMerge size={23} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
+              <span>Brand & Franchise Governance</span>
+            </h1>
+            <p className="page-subtitle">
+              Manage parent/franchise relationships and scoped aggregate-only reporting agreements.
+            </p>
+          </div>
+        </div>
+        <UpgradeGateCard
+          requiredPlan="enterprise"
+          currentPlanName={auth?.subscription?.planName}
+          title="Franchise & Brand Governance"
+          description="Connect independent franchise organizations, corporate-owned networks, and brand-level aggregate reporting with Enterprise."
+          features={[
+            'Explicit parent / franchisee relationship requests & approvals',
+            'Scoped, revocable aggregate-only KPI sharing (zero member PII)',
+            'Multi-brand organizational governance & cross-branch memberships',
+            'Unlimited audit log retention, API access & priority support',
+          ]}
+        />
+      </div>
+    );
+  }
 
   const requestPropose = (e: FormEvent) => {
     e.preventDefault();

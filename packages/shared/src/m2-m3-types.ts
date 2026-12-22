@@ -388,6 +388,9 @@ export interface GymRankEntryDto {
   branding: OrganizationBrandingDto;
   logoUrl: string | null;
   verified: boolean;
+  planCode?: string | null;
+  planName?: string | null;
+  badgeColor?: string | null;
   uniqueVisitors: number;
   validVisits: number;
   activeMemberships: number;

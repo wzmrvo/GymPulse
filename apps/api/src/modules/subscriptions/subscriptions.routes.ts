@@ -156,6 +156,14 @@ subscriptionRoutes.patch(
       if (!planRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Selected subscription plan not found');
       const nextPlan = mapPlanRow(planRes.rows[0]);
 
+      if (nextPlan.maxBranches !== null && input.selectedBranchCount > nextPlan.maxBranches) {
+        throw new AppError(
+          400,
+          'QUOTA_EXCEEDED',
+          `${nextPlan.name} supports up to ${nextPlan.maxBranches} branch(es).`,
+        );
+      }
+
       const quote = calculateSubscriptionQuote({
         monthlyBaseCentavos: nextPlan.monthlyPriceCentavos,
         annualBaseCentavos: nextPlan.annualPriceCentavos,

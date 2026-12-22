@@ -167,6 +167,13 @@ gymrankRoutes.get('/leaderboard', requireAuth, rateLimit('read', 120), async (c)
       throw new AppError(503, 'GYMRANK_DISABLED', 'GYMPULSE Rank leaderboard is temporarily paused by platform governance.');
     }
     const cfg = await loadGymRankConfig(tx);
+    const badgeRes = await tx.query<{
+      organization_id: string;
+      plan_code: string;
+      plan_name: string;
+      badge_color: string;
+    }>(`SELECT organization_id, plan_code, plan_name, badge_color FROM gymrank_get_plan_badges()`);
+    const badgeMap = new Map(badgeRes.rows.map((b) => [b.organization_id, b]));
     const res = await tx.query<{
       organization_id: string;
       name: string;
@@ -182,6 +189,7 @@ gymrankRoutes.get('/leaderboard', requireAuth, rateLimit('read', 120), async (c)
 
     const rows: Omit<GymRankEntryDto, 'rank'>[] = res.rows
       .map((r) => {
+        const badge = badgeMap.get(r.organization_id);
         const uniqueVisitors = Number(r.unique_visitors);
         const validVisits = Number(r.valid_visits);
         const activeMemberships = Number(r.active_memberships);
@@ -207,6 +215,9 @@ gymrankRoutes.get('/leaderboard', requireAuth, rateLimit('read', 120), async (c)
           branding: r.branding_json ?? {},
           logoUrl: r.logo_file_id ? `/api/v1/gymrank/logo/${r.organization_id}` : null,
           verified: r.gymrank_verified,
+          planCode: badge?.plan_code ?? null,
+          planName: badge?.plan_name ?? null,
+          badgeColor: badge?.badge_color ?? null,
           uniqueVisitors,
           validVisits,
           activeMemberships,

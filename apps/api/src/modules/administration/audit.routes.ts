@@ -4,6 +4,7 @@ import type { AppEnv } from '../../context.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
+import { assertFeatureEntitlement, getOrgSubscriptionAndEntitlements } from '../subscriptions/index.js';
 
 export const auditRoutes = new Hono<AppEnv>();
 
@@ -20,12 +21,19 @@ auditRoutes.get('/', requireRoles('owner', 'branch_manager'), rateLimit('read', 
   }
 
   const page = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await assertFeatureEntitlement(tx, orgId, 'standard_audit_log');
+    const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
     const params: unknown[] = [orgId];
     let sql = `
       SELECT id, organization_id, branch_id, is_platform_event, actor_user_id, actor_role,
              action, entity_type, entity_id, reason, before_json, after_json, request_id, created_at
         FROM audit_logs
        WHERE organization_id = $1 AND is_platform_event = false`;
+
+    if (sub.plan.auditLogRetentionDays && sub.plan.auditLogRetentionDays > 0) {
+      params.push(sub.plan.auditLogRetentionDays);
+      sql += ` AND (created_at >= now() - ($${params.length}::int || ' days')::interval OR action LIKE 'auth.%' OR action LIKE 'security.%')`;
+    }
 
     if (auth.role === 'branch_manager' && !auth.allBranches) {
       params.push(auth.allowedBranchIds);

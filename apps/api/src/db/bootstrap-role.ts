@@ -167,6 +167,9 @@ async function main() {
           IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'public_subscription_catalog_get') THEN
             GRANT EXECUTE ON FUNCTION public_subscription_catalog_get() TO gympulse_app;
           END IF;
+          IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gymrank_get_plan_badges') THEN
+            GRANT EXECUTE ON FUNCTION gymrank_get_plan_badges() TO gympulse_app;
+          END IF;
           IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'subscription_plans') THEN
             GRANT DELETE ON subscription_plans TO gympulse_app;
           END IF;

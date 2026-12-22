@@ -2,6 +2,7 @@ import type { BranchDto, BranchRequestDto } from '@gympulse/shared';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateViews';
+import { UpgradeGateCard } from '../components/UpgradeGateCard';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError, apiRequest } from '../lib/api';
 
@@ -184,7 +185,22 @@ export function BranchesPage() {
         )}
       </div>
 
-      {isManagerOrOwner && (
+      {isManagerOrOwner &&
+        auth?.subscription?.maxBranches === 1 &&
+        branches.filter((b) => b.status === 'active').length >= 1 ? (
+        <UpgradeGateCard
+          requiredPlan="multi_branch"
+          currentPlanName={auth.subscription.planName}
+          title="Multi-Branch Expansion"
+          description="Solo Gym covers 1 active location. Upgrade to Multi-Branch to add branches under the same organization and subscription."
+          features={[
+            'Add multiple gym branches under one organization',
+            'Centralized branch switcher & consolidated reporting',
+            'Cross-branch member transfers',
+            'Extra branches priced cleanly per location',
+          ]}
+        />
+      ) : isManagerOrOwner ? (
         <form className="card form-grid" onSubmit={handleAddOrRequest}>
           <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
             {isOwner ? 'Add Branch' : 'Request Additional Branch'}
@@ -213,7 +229,7 @@ export function BranchesPage() {
             </button>
           </div>
         </form>
-      )}
+      ) : null}
 
       {isManagerOrOwner && requests.length > 0 && (
         <div className="card">

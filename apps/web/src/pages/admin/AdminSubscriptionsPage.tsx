@@ -27,8 +27,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type CSSProperties } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { PlanBadge, resolvePlanAccent } from '../../components/PlanBadge';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../../components/StateViews';
 import { useToast } from '../../components/Toast';
 import { ApiClientError, apiRequest } from '../../lib/api';
@@ -69,7 +70,13 @@ function statusTone(status: SubscriptionStatus): 'success' | 'info' | 'warning' 
   return 'neutral';
 }
 
-const BADGE_SWATCHES = ['#0B132B', '#334155', '#0066FF', '#0F766E', '#7C3AED'];
+const BADGE_SWATCHES: Array<{ hex: string; name: string }> = [
+  { hex: '#111827', name: 'Black (Solo Gym)' },
+  { hex: '#0066FF', name: 'Blue (Multi-Branch)' },
+  { hex: '#D4AF37', name: 'Gold (Enterprise)' },
+  { hex: '#0F766E', name: 'Emerald' },
+  { hex: '#7C3AED', name: 'Violet' },
+];
 
 const MATRIX_FEATURES: Array<[string, string]> = [
   ['core_operations', 'Core Gym Ops (Members, QR, ID)'],
@@ -136,7 +143,7 @@ export function AdminSubscriptionsPage() {
   const [supportLevel, setSupportLevel] = useState<'community' | 'standard' | 'priority' | 'dedicated'>('standard');
   const [supportSlaLabel, setSupportSlaLabel] = useState('');
   const [badgeLabel, setBadgeLabel] = useState('');
-  const [badgeColor, setBadgeColor] = useState('#0B132B');
+  const [badgeColor, setBadgeColor] = useState('#111827');
   const [badgePublicVisible, setBadgePublicVisible] = useState(false);
   const [displayOrder, setDisplayOrder] = useState('10');
   const [isPrimaryTier, setIsPrimaryTier] = useState(true);
@@ -287,7 +294,7 @@ export function AdminSubscriptionsPage() {
     setSupportLevel('standard');
     setSupportSlaLabel('Email (1 business day)');
     setBadgeLabel('');
-    setBadgeColor('#0B132B');
+    setBadgeColor('#111827');
     setBadgePublicVisible(false);
     setDisplayOrder(String((plans.length + 1) * 10));
     setIsPrimaryTier(false);
@@ -325,7 +332,7 @@ export function AdminSubscriptionsPage() {
     setSupportLevel((p.supportLevel as typeof supportLevel) || 'standard');
     setSupportSlaLabel(p.supportSlaLabel ?? '');
     setBadgeLabel(p.badgeLabel ?? '');
-    setBadgeColor(p.badgeColor ?? '#0B132B');
+    setBadgeColor(p.badgeColor ?? resolvePlanAccent(p.code).accentColor);
     setBadgePublicVisible(Boolean(p.badgePublicVisible));
     setDisplayOrder(String(p.displayOrder ?? 10));
     setIsPrimaryTier(Boolean(p.isPrimaryTier));
@@ -392,7 +399,7 @@ export function AdminSubscriptionsPage() {
           maxWinbackAutomations: maxWinbackAutomations.trim() === '' ? null : Number(maxWinbackAutomations),
           auditLogRetentionDays: auditLogRetentionDays.trim() === '' ? null : Number(auditLogRetentionDays),
           badgeLabel: badgeLabel.trim() || planName.trim(),
-          badgeColor: badgeColor.trim() || '#0B132B',
+          badgeColor: badgeColor.trim() || '#111827',
           badgePublicVisible,
           displayOrder: Math.max(1, Number(displayOrder) || 10),
           isPrimaryTier,
@@ -786,10 +793,13 @@ export function AdminSubscriptionsPage() {
                       ? 'Approved'
                       : 'Draft price';
 
+                const accent = resolvePlanAccent(p.code, p.badgeColor);
+
                 return (
                   <article
                     key={p.id}
-                    className={`plan-tier-card ${p.status === 'archived' ? 'is-archived' : ''}`}
+                    className={`plan-tier-card plan-tier-card-accent ${p.status === 'archived' ? 'is-archived' : ''}`}
+                    style={{ '--plan-accent': accent.badgeBackground } as CSSProperties}
                   >
                     <div className="plan-card-header">
                       <div style={{ minWidth: 0 }}>
@@ -840,12 +850,7 @@ export function AdminSubscriptionsPage() {
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span
-                        className="plan-card-badge"
-                        style={{ background: p.badgeColor ?? '#0B132B', color: '#ffffff' }}
-                      >
-                        {p.badgeLabel ?? p.name}
-                      </span>
+                      <PlanBadge code={p.code} label={p.badgeLabel ?? p.name} color={p.badgeColor} />
                       <span style={{ fontSize: '0.76rem', color: 'var(--slate-500)' }}>
                         {Object.values(p.entitlements ?? {}).filter(Boolean).length} features enabled
                       </span>
@@ -1466,14 +1471,20 @@ export function AdminSubscriptionsPage() {
                       <div className="field">
                         <label>Badge Color</label>
                         <div className="color-swatches">
-                          {BADGE_SWATCHES.map((hex) => (
+                          {BADGE_SWATCHES.map((swatch) => (
                             <button
-                              key={hex}
+                              key={swatch.hex}
                               type="button"
-                              className={`color-swatch ${badgeColor.toUpperCase() === hex.toUpperCase() ? 'is-selected' : ''}`}
-                              style={{ background: hex }}
-                              onClick={() => setBadgeColor(hex)}
-                              aria-label={`Select badge color ${hex}`}
+                              className={`color-swatch ${badgeColor.toUpperCase() === swatch.hex.toUpperCase() ? 'is-selected' : ''}`}
+                              style={{
+                                background:
+                                  swatch.hex === '#D4AF37'
+                                    ? 'linear-gradient(135deg, #D4AF37 0%, #B37E08 100%)'
+                                    : swatch.hex,
+                              }}
+                              onClick={() => setBadgeColor(swatch.hex)}
+                              title={swatch.name}
+                              aria-label={`Select badge color ${swatch.name}`}
                             />
                           ))}
                         </div>

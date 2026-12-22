@@ -231,13 +231,22 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     expect(anData.data.insightsLevel).toBe('solo_value');
     expect(typeof anData.data.valueReport.renewalsRecoveredThisMonth).toBe('number');
 
+    // Relationships (Franchise) and Standard Audit Log blocked on Solo Gym
+    const relSolo = await app.request('/api/v1/relationships', { headers: { Cookie: ownerCookie } });
+    expect(relSolo.status).toBe(403);
+    expect(((await relSolo.json()) as { error: { code: string } }).error.code).toBe('FEATURE_NOT_ENTITLED');
+
+    const auditSolo = await app.request('/api/v1/audit-logs', { headers: { Cookie: ownerCookie } });
+    expect(auditSolo.status).toBe(403);
+    expect(((await auditSolo.json()) as { error: { code: string } }).error.code).toBe('FEATURE_NOT_ENTITLED');
+
     // CSV export stays open on all plans
     const csv = await app.request('/api/v1/analytics/export?type=summary', { headers: { Cookie: ownerCookie } });
     expect(csv.status).toBe(200);
   });
 
   it('allows Multi-Branch 2nd branch, transfers, and basic insights; Enterprise gives advanced insights without auto-verifying', async () => {
-    // Upgrade to Multi-Branch
+    // Upgrade to Multi-Branch with 2 branches selected
     const upMb = await app.request(`/api/v1/admin/subscriptions/organizations/${orgId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
@@ -245,10 +254,15 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
         planId: planIds['multi_branch'],
         status: 'active',
         billingPeriod: 'monthly',
+        selectedBranchCount: 2,
         reason: 'Upgrade org to Multi-Branch for test verification',
       }),
     });
     expect(upMb.status).toBe(200);
+
+    const mbSubCheck = await app.request('/api/v1/subscription', { headers: { Cookie: ownerCookie } });
+    expect(mbSubCheck.status).toBe(200);
+    expect(((await mbSubCheck.json()) as { data: { subscription: { usage: { branches: { limit: number | null } } } } }).data.subscription.usage.branches.limit).toBe(2);
 
     const br2 = await app.request('/api/v1/branches', {
       method: 'POST',
@@ -258,10 +272,26 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     expect(br2.status).toBe(201);
     branch2Id = ((await br2.json()) as { data: { id: string } }).data.id;
 
+    // 3rd branch blocked while only 2 branches are selected
+    const br3 = await app.request('/api/v1/branches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie, 'X-CSRF-Token': ownerCsrf },
+      body: JSON.stringify({ name: 'Third Branch', code: 'BR3' }),
+    });
+    expect(br3.status).toBe(403);
+    expect(((await br3.json()) as { error: { code: string } }).error.code).toBe('QUOTA_EXCEEDED');
+
     // Basic insights on Multi-Branch
     const mbAn = await app.request('/api/v1/analytics/overview', { headers: { Cookie: ownerCookie } });
     expect(mbAn.status).toBe(200);
     expect(((await mbAn.json()) as { data: { insightsLevel: string } }).data.insightsLevel).toBe('basic');
+
+    // Multi-Branch: Audit Log allowed (30-day window), Franchise still blocked (Enterprise only)
+    const mbAudit = await app.request('/api/v1/audit-logs', { headers: { Cookie: ownerCookie } });
+    expect(mbAudit.status).toBe(200);
+    const mbRel = await app.request('/api/v1/relationships', { headers: { Cookie: ownerCookie } });
+    expect(mbRel.status).toBe(403);
+    expect(((await mbRel.json()) as { error: { code: string } }).error.code).toBe('FEATURE_NOT_ENTITLED');
 
     // Transfer members allowed on Multi-Branch (create member first)
     const mem = await app.request('/api/v1/members', {
@@ -295,6 +325,12 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     const entAn = await app.request('/api/v1/analytics/overview', { headers: { Cookie: ownerCookie } });
     expect(entAn.status).toBe(200);
     expect(((await entAn.json()) as { data: { insightsLevel: string } }).data.insightsLevel).toBe('advanced');
+
+    // Enterprise: both Relationships and Audit Log allowed
+    const entRel = await app.request('/api/v1/relationships', { headers: { Cookie: ownerCookie } });
+    expect(entRel.status).toBe(200);
+    const entAudit = await app.request('/api/v1/audit-logs', { headers: { Cookie: ownerCookie } });
+    expect(entAudit.status).toBe(200);
 
     const orgRes = await app.request('/api/v1/organization', { headers: { Cookie: ownerCookie } });
     expect(orgRes.status).toBe(200);

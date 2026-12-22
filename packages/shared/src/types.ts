@@ -34,6 +34,17 @@ export interface CursorPage<T> {
   };
 }
 
+export interface AuthSubscriptionSummary {
+  planCode: string;
+  planName: string;
+  badgeLabel: string;
+  badgeColor: string;
+  status: string;
+  maxBranches: number | null;
+  auditLogRetentionDays: number | null;
+  entitlements: Record<string, boolean>;
+}
+
 export interface AuthMeResponse {
   user: {
     id: string;
@@ -53,6 +64,7 @@ export interface AuthMeResponse {
   allBranches: boolean;
   allowedBranchIds: string[];
   branchCount: number;
+  subscription?: AuthSubscriptionSummary | null;
   csrfToken: string;
 }
 

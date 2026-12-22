@@ -10,6 +10,7 @@ import {
   HardDrive,
   HelpCircle,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -36,6 +37,7 @@ import { apiRequest } from '../lib/api';
 import { loadOfflineQueue } from '../lib/offline-queue';
 import { BrandLogo } from './BrandLogo';
 import { ConfirmDialog } from './ConfirmDialog';
+import { VerifiedCheck } from './PlanBadge';
 
 export function Layout({ children }: { children: ReactNode }) {
   const { auth, logout, selectedBranchId, setSelectedBranchId } = useAuth();
@@ -90,6 +92,12 @@ export function Layout({ children }: { children: ReactNode }) {
   const isSuperAdmin = auth.role === 'super_admin';
   const isOwner = auth.role === 'owner';
   const isManagerOrOwner = auth.role === 'owner' || auth.role === 'branch_manager';
+  const subSummary = auth.subscription ?? null;
+  const subEntitlements = subSummary?.entitlements ?? {};
+  const hasBasicInsights = !subSummary || Boolean(subEntitlements.basic_insights || subEntitlements.advanced_analytics);
+  const hasBrandGovernance = !subSummary || Boolean(subEntitlements.brand_governance);
+  const hasAuditLog = !subSummary || Boolean(subEntitlements.standard_audit_log);
+  const isSoloBranchCapped = subSummary?.maxBranches === 1;
 
   // Progressive disclosure: hide branch switcher when org has only 1 active branch.
   const showBranchSwitcher = !isSuperAdmin && branches.length > 1;
@@ -188,6 +196,10 @@ export function Layout({ children }: { children: ReactNode }) {
                 <span>Backups & Recovery</span>
               </NavLink>
               <div className="nav-section-label">Governance & Security</div>
+              <NavLink to="/admin/gymrank" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Trophy size={17} aria-hidden="true" />
+                <span>GymRank</span>
+              </NavLink>
               <NavLink to="/admin/config" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <Sliders size={17} aria-hidden="true" />
                 <span>Rank / Roles / Support</span>
@@ -231,7 +243,7 @@ export function Layout({ children }: { children: ReactNode }) {
               {isManagerOrOwner && (
                 <NavLink to="/analytics" className="nav-link" onClick={() => setMenuOpen(false)}>
                   <BarChart3 size={17} aria-hidden="true" />
-                  <span>Insights</span>
+                  <span>{hasBasicInsights ? 'Insights' : 'Value Report'}</span>
                 </NavLink>
               )}
               <NavLink to="/gymrank" className="nav-link" onClick={() => setMenuOpen(false)}>
@@ -249,6 +261,11 @@ export function Layout({ children }: { children: ReactNode }) {
               <NavLink to="/branches" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <GitBranch size={17} aria-hidden="true" />
                 <span>Branches</span>
+                {isSoloBranchCapped && (
+                  <span style={{ marginLeft: 'auto', fontSize: '0.68rem', color: 'var(--slate-400)', fontWeight: 700 }}>
+                    1/1
+                  </span>
+                )}
               </NavLink>
               {isManagerOrOwner && (
                 <NavLink to="/staff" className="nav-link" onClick={() => setMenuOpen(false)}>
@@ -264,6 +281,9 @@ export function Layout({ children }: { children: ReactNode }) {
                 <NavLink to="/relationships" className="nav-link" onClick={() => setMenuOpen(false)}>
                   <GitMerge size={17} aria-hidden="true" />
                   <span>Franchise</span>
+                  {!hasBrandGovernance && (
+                    <Lock size={12} style={{ marginLeft: 'auto', color: 'var(--slate-400)' }} aria-hidden="true" />
+                  )}
                 </NavLink>
               )}
               {isManagerOrOwner && (
@@ -276,6 +296,9 @@ export function Layout({ children }: { children: ReactNode }) {
                 <NavLink to="/audit-logs" className="nav-link" onClick={() => setMenuOpen(false)}>
                   <ScrollText size={17} aria-hidden="true" />
                   <span>Audit Log</span>
+                  {!hasAuditLog && (
+                    <Lock size={12} style={{ marginLeft: 'auto', color: 'var(--slate-400)' }} aria-hidden="true" />
+                  )}
                 </NavLink>
               )}
               <NavLink to="/help" className="nav-link" onClick={() => setMenuOpen(false)}>
@@ -322,8 +345,16 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               <Menu size={18} />
             </button>
-            <span className="topbar-org-name">
-              {isSuperAdmin ? 'Platform Control' : auth.organization?.name ?? 'GYMPULSE'}
+            <span className="topbar-org-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>{isSuperAdmin ? 'Platform Control' : auth.organization?.name ?? 'GYMPULSE'}</span>
+              {!isSuperAdmin && subSummary && (
+                <VerifiedCheck
+                  code={subSummary.planCode}
+                  color={subSummary.badgeColor}
+                  label={subSummary.planName}
+                  size={18}
+                />
+              )}
             </span>
             {isSuperAdmin && (
               <span className="status-pill" style={{ background: 'var(--pulse-100)', color: 'var(--status-danger-ink)', borderColor: 'var(--status-danger-border)' }}>

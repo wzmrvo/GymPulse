@@ -15,9 +15,10 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
+import { PlanBadge, resolvePlanAccent } from '../components/PlanBadge';
 import { ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
 import { ApiClientError, apiRequest } from '../lib/api';
 
@@ -168,6 +169,9 @@ export function PublicPricingPreviewPage() {
           <>
             <div className="plan-tier-grid" style={{ marginBottom: 40 }}>
               {plans.map((p) => {
+                const effectiveBranches =
+                  p.maxBranches !== null ? Math.min(branchCount, p.maxBranches) : branchCount;
+                const exceedsPlanMax = p.maxBranches !== null && branchCount > p.maxBranches;
                 const quote = calculateSubscriptionQuote({
                   monthlyBaseCentavos: p.monthlyPriceCentavos,
                   annualBaseCentavos: p.annualPriceCentavos,
@@ -175,35 +179,33 @@ export function PublicPricingPreviewPage() {
                   extraBranchMonthlyCentavos: p.additionalBranchPriceCentavos,
                   extraBranchAnnualCentavos: p.additionalBranchAnnualCentavos,
                   billingPeriod: billing,
-                  branchCount,
+                  branchCount: effectiveBranches,
                   currencyCode: p.currencyCode,
                 });
-                const featured = p.code === 'multi_branch';
+                const accent = resolvePlanAccent(p.code, p.badgeColor);
                 const highlights = PLAN_HIGHLIGHTS[p.code] ?? [
                   `Included: ${p.includedBranches} branch(es)`,
                   `Storage: ${p.maxStorageMb ? `${p.maxStorageMb} MB` : 'Unlimited'}`,
                   `Analytics: ${p.analyticsTier}`,
                   `Support: ${p.supportSlaLabel ?? p.supportLevel}`,
                 ];
-                const registerHref = `/register?plan=${encodeURIComponent(p.code)}&billing=${billing}&branches=${branchCount}&preview=1`;
+                const registerHref = `/register?plan=${encodeURIComponent(p.code)}&billing=${billing}&branches=${effectiveBranches}&preview=1`;
 
                 return (
                   <article
                     key={p.id}
-                    className={`plan-tier-card ${featured ? 'is-featured' : ''} ${previewCode === p.code ? 'is-current' : ''}`}
+                    className={`plan-tier-card plan-tier-card-accent ${previewCode === p.code ? 'is-current' : ''}`}
+                    style={{ cursor: 'pointer', '--plan-accent': accent.badgeBackground } as CSSProperties}
                     onClick={() => setPreviewCode(p.code)}
-                    style={{ cursor: 'pointer' }}
                   >
                     <div className="plan-card-header">
                       <div>
-                        <div className="plan-card-eyebrow">{featured ? 'Most Popular' : p.code.replace('_', ' ')}</div>
+                        <div className="plan-card-eyebrow">{p.code.replace('_', ' ')}</div>
                         <h2 className="plan-card-title">{p.name}</h2>
-                        <p className="plan-card-desc">{p.description || 'Complete gym operations platform.'}</p>
                       </div>
-                      {p.pricingStatus === 'provisional' && (
-                        <StatusChip tone="warning" label="Provisional" />
-                      )}
+                      <PlanBadge code={p.code} label={p.badgeLabel ?? p.name} color={p.badgeColor} />
                     </div>
+                    <p className="plan-card-desc">{p.description || 'Complete gym operations platform.'}</p>
 
                     <div className="plan-price-row">
                       <div className="plan-price-main">
@@ -213,9 +215,11 @@ export function PublicPricingPreviewPage() {
                         <span className="plan-price-unit">/ {billing === 'annual' ? 'year' : 'month'}</span>
                       </div>
                       <div className="plan-price-sub">
-                        {billing === 'annual' && p.monthlyPriceCentavos !== null
-                          ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo · 12-mo lock`
-                          : `${p.includedBranches} branch included${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
+                        {exceedsPlanMax
+                          ? `Max ${p.maxBranches} location (single-branch plan)`
+                          : billing === 'annual' && p.monthlyPriceCentavos !== null
+                            ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo · 12-mo lock`
+                            : `${p.includedBranches} branch included${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
                       </div>
                       {billing === 'annual' && quote.annualSavingsCentavos > 0 && (
                         <span className="plan-savings-note">
@@ -227,7 +231,7 @@ export function PublicPricingPreviewPage() {
                     <ul className="plan-spec-list">
                       {highlights.map((item) => (
                         <li key={item} className="plan-spec-item">
-                          <Check size={15} strokeWidth={2.5} aria-hidden="true" />
+                          <Check size={15} strokeWidth={2.5} style={{ color: accent.checkColor }} aria-hidden="true" />
                           <span>{item}</span>
                         </li>
                       ))}
@@ -236,8 +240,8 @@ export function PublicPricingPreviewPage() {
                     <div className="plan-card-footer">
                       <Link
                         to={registerHref}
-                        className={`btn ${featured ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{ width: '100%' }}
+                        className="btn btn-primary"
+                        style={{ width: '100%', background: accent.badgeBackground, borderColor: 'transparent' }}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <span>Preview {p.name}</span>

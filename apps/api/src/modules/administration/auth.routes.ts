@@ -16,6 +16,24 @@ import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit } from '../../middleware/rbac.js';
 import { writeAuditEvent } from './audit.service.js';
 import { getOrgSubscriptionAndEntitlements, recordSubscriptionHistory } from '../subscriptions/index.js';
+import type { DbQueryClient } from '../../db/client.js';
+
+async function loadAuthSubscriptionSummary(
+  tx: DbQueryClient,
+  orgId: string,
+): Promise<AuthMeResponse['subscription']> {
+  const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+  return {
+    planCode: sub.plan.code,
+    planName: sub.plan.name,
+    badgeLabel: sub.plan.badgeLabel ?? sub.plan.name,
+    badgeColor: sub.plan.badgeColor ?? '#111827',
+    status: sub.status,
+    maxBranches: sub.usage.branches.limit,
+    auditLogRetentionDays: sub.plan.auditLogRetentionDays,
+    entitlements: sub.effectiveEntitlements,
+  };
+}
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -173,7 +191,8 @@ authRoutes.post('/register-gym', rateLimit('auth', 10), async (c) => {
       ipAddress: ip,
     });
 
-    return { mainBranchId };
+    const subscriptionSummary = await loadAuthSubscriptionSummary(tx, newOrgId);
+    return { mainBranchId, subscriptionSummary };
   });
 
   setCookie(c, SESSION_COOKIE_NAME, rawSessionToken, {
@@ -198,6 +217,7 @@ authRoutes.post('/register-gym', rateLimit('auth', 10), async (c) => {
     allBranches: true,
     allowedBranchIds: [created.mainBranchId],
     branchCount: 1,
+    subscription: created.subscriptionSummary,
     csrfToken: rawCsrfToken,
   };
 
@@ -327,6 +347,7 @@ authRoutes.post('/login', rateLimit('auth', 10), async (c) => {
         `SELECT count(*)::text AS cnt FROM branches WHERE organization_id = $1 AND status = 'active'`,
         [orgId],
       );
+      const subscriptionSummary = await loadAuthSubscriptionSummary(tx, orgId!);
       return {
         user: { id: user.id, email: user.email, fullName: user.full_name, isPlatformAdmin: user.is_platform_admin },
         organization: {
@@ -341,6 +362,7 @@ authRoutes.post('/login', rateLimit('auth', 10), async (c) => {
         allBranches: row.role === 'owner' || row.all_branches,
         allowedBranchIds: bRes.rows.map((r) => r.branch_id),
         branchCount: Number(cntRes.rows[0]?.cnt ?? '0'),
+        subscription: subscriptionSummary,
         csrfToken: rawCsrfToken,
       };
     });
@@ -361,6 +383,12 @@ authRoutes.get('/me', requireAuth, async (c) => {
       auth.sessionId,
     ]);
   });
+
+  const subscriptionSummary = auth.organizationId
+    ? await db.withTenantTx({ orgId: auth.organizationId, userId: auth.userId }, async (tx) =>
+        loadAuthSubscriptionSummary(tx, auth.organizationId!),
+      )
+    : null;
 
   const payload: AuthMeResponse = {
     user: {
@@ -383,6 +411,7 @@ authRoutes.get('/me', requireAuth, async (c) => {
     allBranches: auth.allBranches,
     allowedBranchIds: auth.allowedBranchIds,
     branchCount: auth.branchCount,
+    subscription: subscriptionSummary,
     csrfToken: newCsrfToken,
   };
   return c.json({ data: payload }, 200);

@@ -68,6 +68,7 @@ function ProtectedRoutes() {
             <Route path="/admin/subscriptions" element={<AdminSubscriptionsPage />} />
             <Route path="/admin/storage" element={<AdminStorageDeletionPage />} />
             <Route path="/admin/backups" element={<AdminBackupsPage />} />
+            <Route path="/admin/gymrank" element={<GymRankPage />} />
             <Route path="/admin/config" element={<AdminPlatformConfigPage />} />
             <Route path="/admin/system" element={<AdminSystemPage />} />
             <Route path="/admin/audit-logs" element={<AdminAuditLogsPage />} />

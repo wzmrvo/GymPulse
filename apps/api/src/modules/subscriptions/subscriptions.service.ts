@@ -288,7 +288,13 @@ export async function getOrgSubscriptionAndEntitlements(
   );
 
   const baseBranches =
-    overrideQuotas.maxBranches !== undefined ? overrideQuotas.maxBranches : plan.maxBranches;
+    overrideQuotas.maxBranches !== undefined
+      ? overrideQuotas.maxBranches
+      : plan.maxBranches !== null
+        ? plan.maxBranches
+        : plan.code === 'multi_branch' || sub.status !== 'trialing' || sub.selected_branch_count > 1
+          ? Math.max(1, sub.selected_branch_count)
+          : null;
   const baseStaff =
     overrideQuotas.maxStaff !== undefined ? overrideQuotas.maxStaff : plan.maxStaff;
   const baseStorageMb =

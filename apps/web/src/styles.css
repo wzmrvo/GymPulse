@@ -1893,6 +1893,48 @@ code {
   white-space: nowrap;
 }
 
+.plan-tier-card-accent {
+  position: relative;
+  overflow: hidden;
+}
+
+.plan-tier-card-accent::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--plan-accent, #111827);
+}
+
+.plan-verified-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(11, 19, 43, 0.14);
+}
+
+.plan-verified-badge.is-md {
+  padding: 5px 12px 5px 9px;
+  font-size: 0.78rem;
+}
+
+.plan-verified-badge.is-gold {
+  box-shadow: 0 1px 3px rgba(179, 126, 8, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.plan-verified-badge svg {
+  flex-shrink: 0;
+}
+
 .icon-btn {
   appearance: none;
   display: inline-flex;
