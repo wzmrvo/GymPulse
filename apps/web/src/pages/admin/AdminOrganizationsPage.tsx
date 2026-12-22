@@ -7,6 +7,7 @@ import {
   PlayCircle,
   Search,
   ShieldAlert,
+  Trash2,
   Trophy,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
@@ -47,6 +48,13 @@ export function AdminOrganizationsPage() {
   const [gymRankReason, setGymRankReason] = useState('');
   const [submittingGymRank, setSubmittingGymRank] = useState(false);
 
+  const [deleteModalOrg, setDeleteModalOrg] = useState<AdminOrganizationRowDto | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteCountdownStartedAt, setDeleteCountdownStartedAt] = useState('');
+  const [deleteSecondsLeft, setDeleteSecondsLeft] = useState(5);
+  const [submittingDelete, setSubmittingDelete] = useState(false);
+
   const load = useCallback(async (q = '', st: 'all' | RecordStatus = 'all') => {
     setLoading(true);
     setError('');
@@ -67,6 +75,45 @@ export function AdminOrganizationsPage() {
   useEffect(() => {
     void load('', statusFilter);
   }, [load, statusFilter]);
+
+  useEffect(() => {
+    if (!deleteModalOrg || deleteSecondsLeft <= 0) return;
+    const t = window.setTimeout(() => setDeleteSecondsLeft((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [deleteModalOrg, deleteSecondsLeft]);
+
+  const openDeleteModal = (org: AdminOrganizationRowDto) => {
+    setDeleteModalOrg(org);
+    setDeleteConfirmText('');
+    setDeleteReason('');
+    setDeleteCountdownStartedAt(new Date().toISOString());
+    setDeleteSecondsLeft(5);
+    setError('');
+  };
+
+  const handlePermanentDelete = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!deleteModalOrg || deleteSecondsLeft > 0 || deleteConfirmText !== 'DELETE') return;
+    setSubmittingDelete(true);
+    setError('');
+    try {
+      await apiRequest(`/admin/platform-monitor/organizations/${deleteModalOrg.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({
+          confirmation: 'DELETE',
+          countdownStartedAt: deleteCountdownStartedAt,
+          reason: deleteReason.trim(),
+        }),
+      });
+      showToast(`Permanently deleted "${deleteModalOrg.name}" from the database.`, 'success');
+      setDeleteModalOrg(null);
+      await load(search, statusFilter);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to delete organization');
+    } finally {
+      setSubmittingDelete(false);
+    }
+  };
 
   const openStatusModal = (org: AdminOrganizationRowDto, target: RecordStatus) => {
     setStatusModalOrg(org);
@@ -348,6 +395,16 @@ export function AdminOrganizationsPage() {
                             <ShieldAlert size={13} aria-hidden="true" />
                             <span>Inspect</span>
                           </Link>
+                          {org.status !== 'active' && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => openDeleteModal(org)}
+                            >
+                              <Trash2 size={13} aria-hidden="true" />
+                              <span>Delete</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -551,6 +608,68 @@ export function AdminOrganizationsPage() {
               </button>
               <button type="submit" className="btn btn-primary btn-sm" disabled={submittingGymRank}>
                 {submittingGymRank ? 'Saving...' : 'Save GymRank Status'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {/* Permanent Organization Delete Modal (Super Admin Authority) */}
+      {deleteModalOrg && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Permanently delete organization">
+          <form className="modal-card form-grid" onSubmit={(e) => void handlePermanentDelete(e)}>
+            <h2 style={{ margin: 0, fontSize: '1.12rem', color: 'var(--status-danger-ink)' }}>
+              Permanently Delete: {deleteModalOrg.name}
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--slate-600)' }}>
+              This permanently removes <strong>{deleteModalOrg.name}</strong> (<code>{deleteModalOrg.slug}</code>) and all its branches, members, attendance, payments, files, and subscription history from PostgreSQL. An immutable platform audit event is preserved. This cannot be undone.
+            </p>
+            <div className="field">
+              <label htmlFor="del-reason">Audit Reason (min 10 characters)</label>
+              <textarea
+                id="del-reason"
+                required
+                minLength={10}
+                placeholder="e.g., Archived test organization cleanup requested by platform owner"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="del-confirm">
+                Type <code>DELETE</code> to confirm
+              </label>
+              <input
+                id="del-confirm"
+                required
+                placeholder="DELETE"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+              />
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={submittingDelete}
+                onClick={() => setDeleteModalOrg(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-danger btn-sm"
+                disabled={
+                  submittingDelete ||
+                  deleteSecondsLeft > 0 ||
+                  deleteConfirmText !== 'DELETE' ||
+                  deleteReason.trim().length < 10
+                }
+              >
+                {submittingDelete
+                  ? 'Deleting...'
+                  : deleteSecondsLeft > 0
+                    ? `Wait ${deleteSecondsLeft}s…`
+                    : 'Delete Organization Permanently'}
               </button>
             </div>
           </form>

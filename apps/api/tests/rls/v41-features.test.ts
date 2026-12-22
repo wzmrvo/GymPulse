@@ -349,4 +349,64 @@ describe.skipIf(!hasDbEnv)('v4.1 Onboarding, CSV Import, Void, Self-Serve Cancel
     });
     expect(crossErr.status).toBe(404);
   });
+
+  it('Super Admin permanent org delete blocks active orgs & premature countdown, then deletes suspended org cleanly with audit record', async () => {
+    const pastIso = new Date(Date.now() - 10_000).toISOString();
+
+    // 1. Active org MUST be rejected (409)
+    const activeBlock = await app.request(`/api/v1/admin/platform-monitor/organizations/${orgBId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({
+        confirmation: 'DELETE',
+        countdownStartedAt: pastIso,
+        reason: 'Attempt to delete active org should fail',
+      }),
+    });
+    expect(activeBlock.status).toBe(409);
+
+    // 2. Suspend Org B
+    const suspB = await app.request(`/api/v1/admin/platform-monitor/organizations/${orgBId}/lifecycle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({ action: 'suspend', reason: 'Suspending Org B prior to permanent deletion test' }),
+    });
+    expect(suspB.status).toBe(200);
+
+    // 3. Premature countdown (<5s) rejected (400)
+    const tooFast = await app.request(`/api/v1/admin/platform-monitor/organizations/${orgBId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({
+        confirmation: 'DELETE',
+        countdownStartedAt: new Date().toISOString(),
+        reason: 'Countdown test should fail immediately',
+      }),
+    });
+    expect(tooFast.status).toBe(400);
+
+    // 4. Valid permanent deletion removes Org B from PostgreSQL & writes immutable platform audit log
+    const delRes = await app.request(`/api/v1/admin/platform-monitor/organizations/${orgBId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({
+        confirmation: 'DELETE',
+        countdownStartedAt: pastIso,
+        reason: 'Permanent deletion of suspended test org verified',
+      }),
+    });
+    expect(delRes.status).toBe(200);
+    const delJson = (await delRes.json()) as { data: { deleted: boolean; organizationId: string } };
+    expect(delJson.data.deleted).toBe(true);
+
+    const checkGone = await adminPool.query('SELECT id FROM organizations WHERE id = $1', [orgBId]);
+    expect(checkGone.rowCount).toBe(0);
+
+    const checkAudit = await adminPool.query(
+      `SELECT action FROM audit_logs WHERE is_platform_event = true AND action = 'super_admin.org_permanently_deleted' AND entity_id = $1`,
+      [orgBId],
+    );
+    expect(checkAudit.rowCount).toBe(1);
+    orgBId = ''; // already deleted
+  });
 });

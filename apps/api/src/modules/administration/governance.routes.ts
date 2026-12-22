@@ -614,3 +614,69 @@ adminPlatformMonitorRoutes.post('/organizations/:id/lifecycle', requireAdminPerm
 
   return c.json({ data: { organizationId: targetOrgId, lifecycleStatus: nextLifecycle, dataDeleted: false } }, 200);
 });
+
+const permanentDeleteOrgSchema = z
+  .object({
+    confirmation: z.literal('DELETE'),
+    countdownStartedAt: z.string().datetime(),
+    reason: z.string().trim().min(10).max(400),
+  })
+  .strict();
+
+/**
+ * Guarded Super Admin Permanent Organization Deletion (connected directly to PostgreSQL).
+ * Calls SECURITY DEFINER `super_admin_delete_organization(...)` so gympulse_app never holds
+ * raw DELETE grants on audit_logs, member_payments, or organizations.
+ * Allowed ONLY when status/lifecycle_status is suspended, archived, or pending_deletion.
+ */
+adminPlatformMonitorRoutes.delete(
+  '/organizations/:id',
+  requireAdminPermission('organizations.write'),
+  requireCsrf,
+  rateLimit('admin_write', 15),
+  async (c) => {
+    const auth = c.get('auth');
+    const targetOrgId = c.req.param('id');
+    if (!/^[0-9a-fA-F-]{36}$/.test(targetOrgId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid organization ID');
+    }
+    const input = permanentDeleteOrgSchema.parse(await c.req.json());
+    const elapsedMs = Date.now() - new Date(input.countdownStartedAt).getTime();
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 5_000) {
+      throw new AppError(
+        400,
+        'COUNTDOWN_NOT_ELAPSED',
+        'Please wait for the 5-second safety countdown to complete before deleting this organization.',
+      );
+    }
+
+    const db = c.get('db');
+    const result = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      try {
+        const res = await tx.query<{ result: Record<string, unknown> }>(
+          `SELECT public.super_admin_delete_organization($1, $2, $3) AS result`,
+          [targetOrgId, auth.userId, input.reason],
+        );
+        return res.rows[0]?.result ?? { deleted: true, organizationId: targetOrgId };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/not found/i.test(msg)) {
+          throw new AppError(404, 'NOT_FOUND', 'Organization not found.');
+        }
+        if (/legal hold/i.test(msg)) {
+          throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Permanent deletion blocked by an active legal hold.');
+        }
+        if (/must be suspended, archived, or pending_deletion/i.test(msg)) {
+          throw new AppError(
+            409,
+            'ORG_NOT_ELIGIBLE_FOR_DELETE',
+            'Active organizations cannot be deleted directly. Suspend or archive it first.',
+          );
+        }
+        throw err;
+      }
+    });
+
+    return c.json({ data: result }, 200);
+  },
+);
