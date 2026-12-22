@@ -144,37 +144,42 @@ export function DashboardShellPage() {
 
   return (
     <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">{auth.organization?.name}</h1>
-          <p className="page-subtitle">Live daily operations & financial snapshot.</p>
+      {/* Dark Navy Studio Snapshot Hero */}
+      <section className="studio-hero">
+        <div className="studio-hero-top">
+          <div>
+            <div className="studio-hero-eyebrow">
+              <span>{auth.branchCount > 1 ? `Studio Operations · ${auth.branchCount} Branches` : 'Studio Operations · Single Branch'}</span>
+            </div>
+            <h1 className="studio-hero-title">{auth.organization?.name}</h1>
+            <p className="studio-hero-sub">Live daily attendance, active memberships, and financial snapshot.</p>
+          </div>
+          <StatusChip tone={allComplete ? 'success' : 'info'} label={allComplete ? 'Studio Ready' : `Setup ${completedCount}/${steps.length}`} />
         </div>
-        <StatusChip tone={allComplete ? 'success' : 'info'} label={allComplete ? 'Studio Ready' : `Setup ${completedCount}/${steps.length}`} />
-      </div>
 
-      {/* Quick Actions Strip */}
-      <div className="quick-actions" aria-label="Quick studio actions">
-        <Link to="/attendance" className="quick-action-btn quick-action-btn-primary">
-          <QrCode size={17} aria-hidden="true" />
-          <span>Check-In / Out</span>
-        </Link>
-        <Link to="/members" className="quick-action-btn">
-          <UserPlus size={17} aria-hidden="true" />
-          <span>Add Member</span>
-        </Link>
-        <Link to="/finance" className="quick-action-btn">
-          <CreditCard size={17} aria-hidden="true" />
-          <span>Record Payment</span>
-        </Link>
-        <Link to="/memberships" className="quick-action-btn">
-          <CalendarClock size={17} aria-hidden="true" />
-          <span>Plans & Freezes</span>
-        </Link>
-        <Link to="/gymrank" className="quick-action-btn">
-          <Trophy size={17} aria-hidden="true" />
-          <span>GymRank</span>
-        </Link>
-      </div>
+        <div className="studio-hero-actions" aria-label="Quick studio actions">
+          <Link to="/attendance" className="studio-action-btn studio-action-btn-primary">
+            <QrCode size={15} aria-hidden="true" />
+            <span>Check-In / Out</span>
+          </Link>
+          <Link to="/members" className="studio-action-btn">
+            <UserPlus size={15} aria-hidden="true" />
+            <span>Add Member</span>
+          </Link>
+          <Link to="/finance" className="studio-action-btn">
+            <CreditCard size={15} aria-hidden="true" />
+            <span>Record Payment</span>
+          </Link>
+          <Link to="/memberships" className="studio-action-btn">
+            <CalendarClock size={15} aria-hidden="true" />
+            <span>Plans & Freezes</span>
+          </Link>
+          <Link to="/gymrank" className="studio-action-btn">
+            <Trophy size={15} aria-hidden="true" />
+            <span>GymRank</span>
+          </Link>
+        </div>
+      </section>
 
       <ErrorBanner message={error} />
 
@@ -263,51 +268,71 @@ export function DashboardShellPage() {
           </div>
 
           {/* GymRank Standing & Entrance QR Shortcut */}
-          <div className="grid-2">
-            <Link to="/gymrank" className="card card-interactive" style={{ marginBottom: 16 }}>
-              <div className="stat-card">
-                <div className="stat-card-top">
-                  <span className="stat-label">GymRank Monthly Standing</span>
-                  <span className="stat-icon" aria-hidden="true">
-                    <Trophy size={17} />
-                  </span>
-                </div>
-                {gymRank?.currentOrgEntry ? (
-                  <>
-                    <div className="stat-value">
-                      #{gymRank.currentOrgEntry.rank}{' '}
-                      <span style={{ fontSize: '0.9rem', fontWeight: 500, color: 'var(--slate-500)' }}>
-                        of {gymRank.totalParticipatingGyms} gym(s)
-                      </span>
-                    </div>
-                    <div className="stat-meta">
-                      {gymRank.currentOrgEntry.validVisits} visit(s) ·{' '}
-                      {gymRank.currentOrgEntry.uniqueVisitors} active visitor(s) ·{' '}
-                      {gymRank.currentOrgEntry.engagementPct}% engagement
-                    </div>
-                  </>
-                ) : (
-                  <div className="stat-meta">
-                    Customize your public profile & opt in on Gym Profile to compete on GymRank.
+          <div className="grid-2" style={{ marginBottom: 16 }}>
+            <Link to="/gymrank" className="card card-interactive dash-feature-card" style={{ marginBottom: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div className="dash-rank-badge tabular-nums">
+                    {gymRank?.currentOrgEntry ? `#${gymRank.currentOrgEntry.rank}` : <Trophy size={20} />}
                   </div>
-                )}
+                  <div>
+                    <div className="stat-label" style={{ marginBottom: 2 }}>GymRank Monthly Standing</div>
+                    {gymRank?.currentOrgEntry ? (
+                      <div style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--ink-950)' }}>
+                        Top {gymRank.currentOrgEntry.rank} of {gymRank.totalParticipatingGyms} participating gym(s)
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.84rem', color: 'var(--slate-600)' }}>
+                        Opt in on Gym Profile to compete.
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <ArrowRight size={16} style={{ color: 'var(--slate-400)', flexShrink: 0 }} aria-hidden="true" />
               </div>
+              {gymRank?.currentOrgEntry && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.79rem', color: 'var(--slate-600)', marginBottom: 6 }}>
+                    <span>{gymRank.currentOrgEntry.validVisits} visit(s) · {gymRank.currentOrgEntry.uniqueVisitors} active</span>
+                    <strong className="tabular-nums" style={{ color: 'var(--primary-700)' }}>{gymRank.currentOrgEntry.engagementPct}% engagement</strong>
+                  </div>
+                  <div className="dash-progress-track">
+                    <div className="dash-progress-fill" style={{ width: `${Math.min(100, gymRank.currentOrgEntry.engagementPct)}%` }} />
+                  </div>
+                </div>
+              )}
             </Link>
 
-            <Link to="/attendance" className="card card-interactive" style={{ marginBottom: 16 }}>
-              <div className="stat-card">
-                <div className="stat-card-top">
-                  <span className="stat-label">Member Entrance QR Kiosk</span>
-                  <span className="stat-icon stat-icon-neutral" aria-hidden="true">
-                    <QrCode size={17} />
-                  </span>
+            <Link to="/attendance" className="card card-interactive dash-feature-card" style={{ marginBottom: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 12,
+                      background: 'var(--primary-50)',
+                      border: '1px solid var(--primary-100)',
+                      color: 'var(--primary-700)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <QrCode size={22} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <div className="stat-label" style={{ marginBottom: 2 }}>Entrance QR Kiosk</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--ink-950)' }}>
+                      Self-Check-In & Plan Picker
+                    </div>
+                  </div>
                 </div>
-                <div className="stat-value" style={{ fontSize: '1.22rem', color: 'var(--primary-700)' }}>
-                  Self-Check-In & Plan Picker →
-                </div>
-                <div className="stat-meta">
-                  Let walk-ins and members scan at the door to check in, pick daily/monthly plans, and check out.
-                </div>
+                <ArrowRight size={16} style={{ color: 'var(--slate-400)', flexShrink: 0 }} aria-hidden="true" />
+              </div>
+              <div style={{ fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+                Walk-ins and members scan at the door to check in, select daily/monthly plans, and check out.
               </div>
             </Link>
           </div>

@@ -261,6 +261,25 @@ table td {
   overflow-y: auto;
   overflow-x: hidden;
   border-right: 1px solid rgba(148, 163, 184, 0.12);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.36);
 }
 
 .sidebar.is-collapsed .nav-section-label,
@@ -399,12 +418,10 @@ table td {
 }
 
 .nav-link.active {
-  background: var(--primary-700);
+  background: rgba(0, 102, 255, 0.2);
   color: #ffffff;
   font-weight: 600;
-  box-shadow:
-    inset 3px 0 0 var(--cyan-500),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: inset 3px 0 0 var(--cyan-500);
 }
 
 .sidebar-admin .nav-link.active {
@@ -414,7 +431,12 @@ table td {
 }
 
 .nav-link.active svg {
+  color: var(--cyan-500);
   opacity: 1;
+}
+
+.sidebar-admin .nav-link.active svg {
+  color: #ffffff;
 }
 
 .sidebar-footer {
@@ -3242,6 +3264,416 @@ code {
   .kpi-strip,
   .hero-quota-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   Studio Dashboard Hero & GymRank Arena
+   ============================================================================ */
+.studio-hero {
+  position: relative;
+  border-radius: var(--radius-lg);
+  padding: 24px 26px;
+  margin-bottom: 18px;
+  color: #ffffff;
+  background:
+    linear-gradient(125deg, rgba(11, 19, 43, 0.94) 0%, rgba(15, 33, 64, 0.86) 60%, rgba(0, 102, 255, 0.32) 100%),
+    url('/images/id-card-bg.jpg') center / cover no-repeat;
+  border: 1px solid rgba(0, 216, 255, 0.2);
+  box-shadow: 0 18px 38px -20px rgba(11, 19, 43, 0.55);
+  overflow: hidden;
+}
+
+.studio-hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.studio-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #7ee8fa;
+  margin-bottom: 4px;
+}
+
+.studio-hero-title {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.4vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: -0.024em;
+  color: #ffffff;
+}
+
+.studio-hero-sub {
+  margin: 4px 0 0;
+  font-size: 0.87rem;
+  color: rgba(226, 232, 240, 0.82);
+}
+
+.studio-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.studio-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 9px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+.studio-action-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.studio-action-btn:active {
+  transform: scale(0.98);
+}
+
+.studio-action-btn-primary {
+  background: var(--cyan-500);
+  border-color: var(--cyan-500);
+  color: var(--ink-950);
+}
+
+.studio-action-btn-primary:hover {
+  background: #3be2ff;
+  border-color: #3be2ff;
+  color: var(--ink-950);
+}
+
+.dash-feature-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  text-decoration: none;
+  color: inherit;
+  height: 100%;
+}
+
+.dash-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: 48px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 1.25rem;
+  font-weight: 800;
+  background: linear-gradient(145deg, #0b132b 0%, #162b54 100%);
+  color: var(--cyan-500);
+  border: 1px solid rgba(0, 216, 255, 0.3);
+  flex-shrink: 0;
+}
+
+.dash-progress-track {
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.dash-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary-700) 0%, var(--cyan-500) 100%);
+  transition: width 320ms var(--ease-enter);
+}
+
+/* GymRank Arena */
+.gymrank-hero {
+  position: relative;
+  border-radius: var(--radius-lg);
+  padding: 26px 28px;
+  margin-bottom: 18px;
+  color: #ffffff;
+  background:
+    linear-gradient(135deg, rgba(11, 19, 43, 0.92) 0%, rgba(15, 33, 64, 0.8) 55%, rgba(11, 19, 43, 0.9) 100%),
+    url('/images/gym-hero-cover.jpg') center / cover no-repeat;
+  border: 1px solid rgba(0, 216, 255, 0.22);
+  box-shadow: 0 22px 44px -22px rgba(11, 19, 43, 0.65);
+  overflow: hidden;
+}
+
+.gymrank-hero-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.gymrank-standing-strip {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  display: grid;
+  grid-template-columns: auto repeat(4, minmax(0, 1fr));
+  gap: 18px 24px;
+  align-items: center;
+}
+
+.gymrank-standing-rank {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 20px;
+  border-right: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.gymrank-rank-num {
+  font-size: 2.15rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--cyan-500);
+  letter-spacing: -0.03em;
+}
+
+.gymrank-hero-stat-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.gymrank-hero-stat-value {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #ffffff;
+  margin-top: 2px;
+}
+
+.gymrank-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.gymrank-podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.gymrank-podium-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  box-shadow: var(--shadow-card);
+  transition: transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-base) var(--ease-out);
+}
+
+.gymrank-podium-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.gymrank-podium-card.is-gold {
+  border-top: 3px solid #d4af37;
+  background: linear-gradient(180deg, rgba(212, 175, 55, 0.06) 0%, #ffffff 42%);
+}
+
+.gymrank-podium-card.is-silver {
+  border-top: 3px solid #94a3b8;
+}
+
+.gymrank-podium-card.is-bronze {
+  border-top: 3px solid #b45309;
+}
+
+.gymrank-spotlight {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 3px solid #d4af37;
+  border-radius: var(--radius-lg);
+  padding: 22px 24px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: 18px;
+}
+
+.gymrank-medal {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.86rem;
+  flex-shrink: 0;
+}
+
+.gymrank-medal.rank-1 {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.gymrank-medal.rank-2 {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.gymrank-medal.rank-3 {
+  background: #ffedd5;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
+}
+
+.gymrank-medal.rank-other {
+  background: var(--surface-subtle);
+  color: var(--slate-600);
+  border: 1px solid var(--border);
+}
+
+.gymrank-table-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.gymrank-table-head {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.gymrank-row {
+  display: grid;
+  grid-template-columns: 44px minmax(200px, 1.4fr) repeat(4, minmax(84px, 0.72fr));
+  align-items: center;
+  gap: 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.gymrank-row:last-child {
+  border-bottom: none;
+}
+
+.gymrank-row:hover {
+  background: var(--surface-subtle);
+}
+
+.gymrank-row.is-current {
+  background: var(--primary-50);
+  box-shadow: inset 3px 0 0 var(--primary-700);
+}
+
+.gymrank-metric-col {
+  text-align: right;
+}
+
+.gymrank-metric-col.is-active .gymrank-metric-val {
+  color: var(--primary-700);
+}
+
+.gymrank-metric-val {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--ink-950);
+}
+
+.gymrank-metric-bar {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.gymrank-metric-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary-700);
+}
+
+.gymrank-integrity-note {
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.79rem;
+  color: var(--slate-600);
+}
+
+@media (max-width: 960px) {
+  .gymrank-standing-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gymrank-standing-rank {
+    grid-column: 1 / -1;
+    border-right: none;
+    padding-right: 0;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  }
+
+  .gymrank-podium {
+    grid-template-columns: 1fr;
+  }
+
+  .gymrank-row {
+    grid-template-columns: 38px 1fr;
+    gap: 10px 12px;
+  }
+
+  .gymrank-row .gymrank-metric-col {
+    grid-column: 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    text-align: left;
+  }
+
+  .gymrank-metric-bar {
+    display: none;
   }
 }
 
