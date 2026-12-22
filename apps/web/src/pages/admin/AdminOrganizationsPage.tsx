@@ -1,4 +1,4 @@
-import { formatCentavos, type AdminOrganizationRowDto, type CursorPage, type RecordStatus } from '@gympulse/shared';
+import { formatCentavos, formatStorageGb, type AdminOrganizationRowDto, type CursorPage, type RecordStatus } from '@gympulse/shared';
 import {
   BadgeCheck,
   Building2,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { PlanBadge, VerifiedCheck } from '../../components/PlanBadge';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../../components/StateViews';
 import { useToast } from '../../components/Toast';
 import { ApiClientError, apiRequest } from '../../lib/api';
@@ -59,6 +60,23 @@ interface AdminOrgProfileDto {
   lifecycleStatus: string;
   memberCount: number;
   staffCount: number;
+  subscription: {
+    planCode: string;
+    planName: string;
+    badgeColor: string | null;
+    badgeLabel: string | null;
+    status: string;
+    billingPeriod: string;
+    selectedBranchCount: number;
+    priceLockedUntil: string | null;
+    currentPeriodEnd: string | null;
+    cancelAtPeriodEnd: boolean;
+    maxBranches: number | null;
+    maxStaff: number | null;
+    maxMembers: number | null;
+    storageUsedBytes: number;
+    storageLimitBytes: number | null;
+  } | null;
   branches: Array<{
     id: string;
     name: string;
@@ -729,7 +747,17 @@ export function AdminOrganizationsPage() {
                   </div>
                 )}
                 <div>
-                  <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{profileData?.name ?? 'Loading...'}</h2>
+                  <h2 style={{ margin: 0, fontSize: '1.2rem', display: 'inline-flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                    <span>{profileData?.name ?? 'Loading...'}</span>
+                    {profileData?.subscription && (
+                      <VerifiedCheck
+                        code={profileData.subscription.planCode}
+                        color={profileData.subscription.badgeColor}
+                        label={profileData.subscription.badgeLabel ?? profileData.subscription.planName}
+                        size={20}
+                      />
+                    )}
+                  </h2>
                   {profileData && (
                     <div style={{ fontSize: '0.8rem', color: 'var(--slate-500)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
                       <code>{profileData.slug}</code>
@@ -748,6 +776,70 @@ export function AdminOrganizationsPage() {
               <LoadingState label="Loading gym profile..." />
             ) : (
               <div style={{ display: 'grid', gap: 14 }}>
+                {profileData.subscription && (
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <PlanBadge
+                          code={profileData.subscription.planCode}
+                          label={profileData.subscription.badgeLabel ?? profileData.subscription.planName}
+                          color={profileData.subscription.badgeColor}
+                          size="sm"
+                        />
+                        <StatusChip
+                          tone={
+                            profileData.subscription.status === 'active' || profileData.subscription.status === 'trialing'
+                              ? 'success'
+                              : profileData.subscription.status === 'grace' || profileData.subscription.status === 'pending_payment'
+                                ? 'warning'
+                                : 'danger'
+                          }
+                          label={profileData.subscription.status.replace('_', ' ')}
+                        />
+                        {profileData.subscription.cancelAtPeriodEnd && (
+                          <StatusChip tone="danger" label="Cancel scheduled" />
+                        )}
+                      </div>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--slate-600)' }}>
+                        {profileData.subscription.billingPeriod === 'annual' ? 'Annual' : 'Monthly'} · {profileData.subscription.selectedBranchCount} br. selected
+                      </span>
+                    </div>
+                    <div className="grid-2" style={{ gap: 6, fontSize: '0.82rem' }}>
+                      <div>
+                        <span style={{ color: 'var(--slate-500)' }}>Storage:</span>{' '}
+                        <strong>
+                          {formatStorageGb(profileData.subscription.storageUsedBytes)} /{' '}
+                          {profileData.subscription.storageLimitBytes !== null
+                            ? formatStorageGb(profileData.subscription.storageLimitBytes)
+                            : '—'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span style={{ color: 'var(--slate-500)' }}>Price Lock:</span>{' '}
+                        <strong>
+                          {profileData.subscription.priceLockedUntil
+                            ? new Date(profileData.subscription.priceLockedUntil).toLocaleDateString()
+                            : '—'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span style={{ color: 'var(--slate-500)' }}>Plan Limits:</span>{' '}
+                        <strong>
+                          {profileData.subscription.maxBranches ?? '—'} br · {profileData.subscription.maxStaff ?? '—'} staff · {profileData.subscription.maxMembers ?? '—'} mem
+                        </strong>
+                      </div>
+                      <div>
+                        <span style={{ color: 'var(--slate-500)' }}>Period End:</span>{' '}
+                        <strong>
+                          {profileData.subscription.currentPeriodEnd
+                            ? new Date(profileData.subscription.currentPeriodEnd).toLocaleDateString()
+                            : '—'}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {(profileData.branding?.tagline || profileData.profile?.description) && (
                   <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border)' }}>
                     {profileData.branding?.tagline && (

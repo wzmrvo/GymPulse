@@ -703,6 +703,46 @@ adminPlatformMonitorRoutes.get(
         [orgId],
       );
 
+      const subRes = await tx.query<{
+        plan_code: string;
+        plan_name: string;
+        badge_color: string | null;
+        badge_label: string | null;
+        status: string;
+        billing_period: string;
+        selected_branch_count: number;
+        price_locked_until: Date | null;
+        current_period_end: Date | null;
+        cancel_at_period_end: boolean;
+        included_storage_bytes: string | null;
+        max_storage_mb: number | null;
+        max_branches: number | null;
+        max_staff: number | null;
+        max_members: number | null;
+        storage_used_bytes: string;
+      }>(
+        `SELECT sp.code AS plan_code, sp.name AS plan_name,
+                sp.badge_color, sp.badge_label,
+                os.status::text, os.billing_period, os.selected_branch_count,
+                os.price_locked_until, os.current_period_end, os.cancel_at_period_end,
+                sp.included_storage_bytes::text, sp.max_storage_mb,
+                sp.max_branches, sp.max_staff, sp.max_members,
+                COALESCE((SELECT sum(sf.size_bytes) FROM stored_files sf WHERE sf.organization_id = os.organization_id AND sf.deleted_at IS NULL), 0)::text AS storage_used_bytes
+           FROM organization_subscriptions os
+           JOIN subscription_plans sp ON sp.id = os.plan_id
+          WHERE os.organization_id = $1
+          LIMIT 1`,
+        [orgId],
+      );
+      const subRow = subRes.rows[0];
+      const storageLimitBytes = subRow
+        ? subRow.included_storage_bytes !== null
+          ? Number(subRow.included_storage_bytes)
+          : subRow.max_storage_mb !== null
+            ? subRow.max_storage_mb * 1024 * 1024
+            : null
+        : null;
+
       return {
         id: r.id,
         name: r.name,
@@ -729,6 +769,25 @@ adminPlatformMonitorRoutes.get(
         lifecycleStatus: r.lifecycle_status,
         memberCount: Number(r.member_count),
         staffCount: Number(r.staff_count),
+        subscription: subRow
+          ? {
+              planCode: subRow.plan_code,
+              planName: subRow.plan_name,
+              badgeColor: subRow.badge_color,
+              badgeLabel: subRow.badge_label,
+              status: subRow.status,
+              billingPeriod: subRow.billing_period,
+              selectedBranchCount: subRow.selected_branch_count,
+              priceLockedUntil: subRow.price_locked_until ? new Date(subRow.price_locked_until).toISOString() : null,
+              currentPeriodEnd: subRow.current_period_end ? new Date(subRow.current_period_end).toISOString() : null,
+              cancelAtPeriodEnd: Boolean(subRow.cancel_at_period_end),
+              maxBranches: subRow.max_branches,
+              maxStaff: subRow.max_staff,
+              maxMembers: subRow.max_members,
+              storageUsedBytes: Number(subRow.storage_used_bytes),
+              storageLimitBytes,
+            }
+          : null,
         branches: brRes.rows.map((b) => ({
           id: b.id,
           name: b.name,
