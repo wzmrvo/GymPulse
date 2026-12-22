@@ -313,11 +313,11 @@ export function SubscriptionPage() {
                 <h2 className="hero-plan-name">{sub.plan.name}</h2>
                 <div className="hero-plan-meta">
                   <span>{sub.billingPeriod === 'annual' ? 'Annual billing (10 mo = 12 mo)' : 'Monthly billing'}</span>
-                  <span>·</span>
+                  <span aria-hidden="true">·</span>
                   <span>{sub.selectedBranchCount} branch(es) selected</span>
                   {sub.priceLockedUntil && (
                     <>
-                      <span>·</span>
+                      <span aria-hidden="true">·</span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--cyan-500)' }}>
                         <Lock size={13} aria-hidden="true" />
                         Price locked until {new Date(sub.priceLockedUntil).toLocaleDateString()}
@@ -396,7 +396,7 @@ export function SubscriptionPage() {
                     alignItems: 'center',
                     gap: 12,
                     borderLeft: '4px solid var(--primary-700)',
-                    background: '#eff6ff',
+                    background: 'var(--info-tint)',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

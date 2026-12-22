@@ -5,6 +5,7 @@ interface BrandLogoProps {
   size?: number;
   showWordmark?: boolean;
   subtitle?: string;
+  motion?: 'static' | 'reveal' | 'hover';
 }
 
 /**
@@ -12,12 +13,14 @@ interface BrandLogoProps {
  * - `dark`: reverse lockup for Deep Midnight Navy (#0B132B) sidebar/surfaces
  * - `light`: primary horizontal lockup for white/light surfaces
  * - `icon`: standalone rounded app-icon badge
+ * - `motion`: 'static' (default, printable/UI), 'reveal' (one-shot auth draw-on), 'hover' (subtle sidebar ripple)
  */
 export function BrandLogo({
   variant = 'light',
   size = 34,
   showWordmark = true,
   subtitle,
+  motion = 'static',
 }: BrandLogoProps) {
   const isDark = variant === 'dark';
   const isIcon = variant === 'icon';
@@ -26,6 +29,12 @@ export function BrandLogo({
   const innerRingColor = isDark ? '#FFFFFF' : '#0B132B';
   const wordmarkColor = isDark ? '#FFFFFF' : '#0B132B';
   const subtitleColor = isDark ? '#94A3B8' : '#475569';
+  const motionClass =
+    motion === 'reveal'
+      ? 'brand-logo-svg brand-logo-reveal'
+      : motion === 'hover'
+        ? 'brand-logo-svg brand-logo-hover'
+        : 'brand-logo-svg';
 
   const mark = isIcon ? (
     <svg
@@ -34,6 +43,7 @@ export function BrandLogo({
       viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
+      className={motionClass}
       style={{ flexShrink: 0, display: 'block' }}
     >
       <rect width="64" height="64" rx="14" fill="#0B132B" />
@@ -45,6 +55,8 @@ export function BrandLogo({
         strokeLinejoin="round"
       />
       <path
+        className="ecg-trace"
+        pathLength={100}
         d="M14.5 32.5 H20 L25 18 L31.2 46 L36.6 25.5 L40.2 32.5 H48"
         stroke="#00D8FF"
         strokeWidth="3.6"
@@ -59,6 +71,7 @@ export function BrandLogo({
       viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
+      className={motionClass}
       style={{ flexShrink: 0, display: 'block' }}
     >
       {/* Outer Electric Cyan halo arc */}
@@ -78,6 +91,8 @@ export function BrandLogo({
       />
       {/* ECG pulse wave: cyan entry -> navy/white exit into crossbar */}
       <path
+        className="ecg-trace"
+        pathLength={100}
         d="M16.2 33 H21.4 L25.6 19.8 L30.8 44.5"
         stroke={outerRingColor}
         strokeWidth="3.6"
@@ -85,6 +100,8 @@ export function BrandLogo({
         strokeLinejoin="round"
       />
       <path
+        className="ecg-trace ecg-trace-exit"
+        pathLength={100}
         d="M30.8 44.5 L35.2 27.6 L38.6 33 H44.2"
         stroke={innerRingColor}
         strokeWidth="3.6"
@@ -101,7 +118,10 @@ export function BrandLogo({
   const fontSize = Math.max(15, Math.round(size * 0.52));
 
   return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: Math.max(8, Math.round(size * 0.28)) }}>
+    <div
+      className={motion === 'hover' ? 'brand-logo-hover' : undefined}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: Math.max(8, Math.round(size * 0.28)) }}
+    >
       {mark}
       <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.08 }}>
         <span
@@ -129,5 +149,43 @@ export function BrandLogo({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Compact logo-derived ECG loading indicator (respects prefers-reduced-motion).
+ */
+export function BrandPulseLoader({ size = 28, label = 'Loading...' }: { size?: number; label?: string }) {
+  return (
+    <span role="status" aria-live="polite" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 64 64"
+        fill="none"
+        aria-hidden="true"
+        className="brand-loader-svg"
+        style={{ flexShrink: 0 }}
+      >
+        <rect width="64" height="64" rx="14" fill="#0B132B" />
+        <path
+          d="M12 33 H20 L25 17 L32 47 L38 24 L42 33 H52"
+          stroke="rgba(0, 216, 255, 0.22)"
+          strokeWidth="3.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          className="ecg-loader-wave"
+          pathLength={100}
+          d="M12 33 H20 L25 17 L32 47 L38 24 L42 33 H52"
+          stroke="#00D8FF"
+          strokeWidth="3.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <span style={{ fontSize: '0.88rem', fontWeight: 500, color: 'var(--slate-600)' }}>{label}</span>
+    </span>
   );
 }

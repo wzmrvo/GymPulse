@@ -14,6 +14,8 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   QrCode,
   ScrollText,
   Search,
@@ -43,6 +45,13 @@ export function Layout({ children }: { children: ReactNode }) {
   const { auth, logout, selectedBranchId, setSelectedBranchId } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('gp_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [branches, setBranches] = useState<BranchDto[]>([]);
   const [quickSearch, setQuickSearch] = useState('');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -124,22 +133,45 @@ export function Layout({ children }: { children: ReactNode }) {
     setQuickSearch('');
   };
 
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('gp_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <div
         className={`sidebar-backdrop ${menuOpen ? 'open' : ''}`}
         onClick={() => setMenuOpen(false)}
         aria-hidden="true"
       />
 
-      <aside className={`sidebar ${isSuperAdmin ? 'sidebar-admin' : ''} ${menuOpen ? 'open' : ''}`}>
+      <aside className={`sidebar ${isSuperAdmin ? 'sidebar-admin' : ''} ${sidebarCollapsed ? 'is-collapsed' : ''} ${menuOpen ? 'open' : ''}`}>
         <div className="brand-header">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: sidebarCollapsed ? 'center' : 'space-between', gap: 6 }}>
             <BrandLogo
               variant="dark"
-              size={32}
-              subtitle={isSuperAdmin ? undefined : 'Studio · MVP'}
+              size={30}
+              showWordmark={!sidebarCollapsed}
+              motion="hover"
+              subtitle={isSuperAdmin || sidebarCollapsed ? undefined : 'Studio · MVP'}
             />
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              onClick={toggleSidebarCollapse}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            </button>
             <button
               type="button"
               className="btn-ghost mobile-menu-btn"
@@ -357,8 +389,10 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               <Menu size={18} />
             </button>
-            <span className="topbar-org-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span>{isSuperAdmin ? 'Platform Control' : auth.organization?.name ?? 'GYMPULSE'}</span>
+            <span className="topbar-org-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%' }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                {isSuperAdmin ? 'Platform Control' : auth.organization?.name ?? 'GYMPULSE'}
+              </span>
               {!isSuperAdmin && subSummary && (
                 <VerifiedCheck
                   code={subSummary.planCode}

@@ -934,7 +934,7 @@ export function AdminSubscriptionsPage() {
                     <th>Plan</th>
                     <th>Status</th>
                     <th>Billing</th>
-                    <th>Usage (Br / Staff / MB)</th>
+                    <th>Usage (Br / Staff / GB)</th>
                     <th>Price Lock</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
@@ -961,7 +961,7 @@ export function AdminSubscriptionsPage() {
                         {s.billingPeriod === 'annual' ? 'Annual' : 'Monthly'} · {s.selectedBranchCount} br.
                       </td>
                       <td className="tabular-nums">
-                        {s.usage.branches.used}/{s.usage.branches.limit ?? '∞'} · {s.usage.staff.used}/{s.usage.staff.limit ?? '∞'} · {s.usage.storageMb.used}/{s.usage.storageMb.limit ?? '∞'}
+                        {s.usage.branches.used}/{s.usage.branches.limit ?? '—'} · {s.usage.staff.used}/{s.usage.staff.limit ?? '—'} · {formatStorageGb(s.usage.storageBytes?.used ?? s.usage.storageMb.used * 1024 * 1024)}/{s.usage.storageBytes?.limit !== null && s.usage.storageBytes?.limit !== undefined ? formatStorageGb(s.usage.storageBytes.limit) : s.usage.storageMb.limit !== null ? formatStorageGb(s.usage.storageMb.limit * 1024 * 1024) : '—'}
                       </td>
                       <td className="tabular-nums">
                         {s.priceLockedUntil ? new Date(s.priceLockedUntil).toLocaleDateString() : '—'}

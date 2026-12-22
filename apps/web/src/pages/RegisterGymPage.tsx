@@ -68,7 +68,7 @@ export function RegisterGymPage() {
     <div className="auth-page">
       <div className="auth-card" style={{ maxWidth: 520 }}>
         <div style={{ marginBottom: 12 }}>
-          <BrandLogo variant="light" size={36} subtitle="FITNESS OPERATIONS SaaS" />
+          <BrandLogo variant="light" size={36} subtitle="FITNESS OPERATIONS SaaS" motion="reveal" />
         </div>
         <p className="page-subtitle" style={{ marginBottom: 14 }}>
           Creates your isolated gym organization and primary branch. No card required.

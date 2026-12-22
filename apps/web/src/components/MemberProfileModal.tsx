@@ -51,6 +51,9 @@ export function MemberProfileModal({
   const [notes, setNotes] = useState('');
   const [changeReason, setChangeReason] = useState('');
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+  const [quickCashPeso, setQuickCashPeso] = useState('');
+  const [quickCashPurpose, setQuickCashPurpose] = useState<'walk_in' | 'membership' | 'renewal'>('walk_in');
+  const [recordingCash, setRecordingCash] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -132,6 +135,40 @@ export function MemberProfileModal({
     } finally {
       setUploadingPhoto(false);
       e.target.value = '';
+    }
+  };
+
+  const handleQuickCashPayment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const num = Number(quickCashPeso);
+    if (!Number.isFinite(num) || num <= 0) {
+      setError('Enter a valid cash amount greater than 0.');
+      return;
+    }
+    setError('');
+    setRecordingCash(true);
+    try {
+      await apiRequest('/finance/payments', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: profile.member.homeBranchId,
+          memberId: profile.member.id,
+          purpose: quickCashPurpose,
+          paymentMethod: 'cash',
+          amountCentavos: Math.round(num * 100),
+          currencyCode: 'PHP',
+          confirmNow: true,
+        }),
+      });
+      showToast(`Recorded PHP ${num.toFixed(2)} cash payment.`, 'success');
+      setQuickCashPeso('');
+      await load();
+      onUpdated();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to record cash payment');
+    } finally {
+      setRecordingCash(false);
     }
   };
 
@@ -406,43 +443,90 @@ export function MemberProfileModal({
             )}
 
             {tab === 'payments' && (
-              profile.recentPayments.length === 0 ? (
-                <EmptyState
-                  icon={CreditCard}
-                  title="No payments recorded"
-                  description="Payments confirmed or pending front-desk collection appear here."
-                />
-              ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Purpose</th>
-                        <th>Method</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {profile.recentPayments.map((p) => (
-                        <tr key={p.id}>
-                          <td style={{ fontSize: '0.82rem' }}>{new Date(p.createdAt).toLocaleDateString()}</td>
-                          <td style={{ textTransform: 'capitalize' }}>{p.purpose.replace(/_/g, ' ')}</td>
-                          <td style={{ textTransform: 'capitalize' }}>{p.paymentMethod.replace(/_/g, ' ')}</td>
-                          <td className="tabular-nums"><strong>{formatCentavos(p.amountCentavos, p.currencyCode)}</strong></td>
-                          <td>
-                            <StatusChip
-                              tone={p.status === 'confirmed' ? 'success' : p.status === 'pending' ? 'warning' : 'danger'}
-                              label={p.status}
-                            />
-                          </td>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {canEdit && (
+                  <form
+                    onSubmit={(e) => void handleQuickCashPayment(e)}
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                      alignItems: 'end',
+                      padding: 12,
+                      borderRadius: 10,
+                      background: 'var(--surface-subtle)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div className="field" style={{ flex: 1, minWidth: 120 }}>
+                      <label htmlFor="qc-amt">Quick Cash (PHP)</label>
+                      <input
+                        id="qc-amt"
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        required
+                        placeholder="e.g. 150"
+                        value={quickCashPeso}
+                        onChange={(e) => setQuickCashPeso(e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ minWidth: 120 }}>
+                      <label htmlFor="qc-purpose">Purpose</label>
+                      <select
+                        id="qc-purpose"
+                        value={quickCashPurpose}
+                        onChange={(e) => setQuickCashPurpose(e.target.value as 'walk_in' | 'membership' | 'renewal')}
+                      >
+                        <option value="walk_in">Walk-In</option>
+                        <option value="membership">Membership</option>
+                        <option value="renewal">Renewal</option>
+                      </select>
+                    </div>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={recordingCash}>
+                      <CreditCard size={14} aria-hidden="true" />
+                      <span>{recordingCash ? 'Saving...' : 'Record Cash'}</span>
+                    </button>
+                  </form>
+                )}
+                {profile.recentPayments.length === 0 ? (
+                  <EmptyState
+                    icon={CreditCard}
+                    title="No payments recorded"
+                    description="Payments confirmed or pending front-desk collection appear here."
+                  />
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Purpose</th>
+                          <th>Method</th>
+                          <th>Amount</th>
+                          <th>Status</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
+                      </thead>
+                      <tbody>
+                        {profile.recentPayments.map((p) => (
+                          <tr key={p.id}>
+                            <td style={{ fontSize: '0.82rem' }}>{new Date(p.createdAt).toLocaleDateString()}</td>
+                            <td style={{ textTransform: 'capitalize' }}>{p.purpose.replace(/_/g, ' ')}</td>
+                            <td style={{ textTransform: 'capitalize' }}>{p.paymentMethod.replace(/_/g, ' ')}</td>
+                            <td className="tabular-nums"><strong>{formatCentavos(p.amountCentavos, p.currencyCode)}</strong></td>
+                            <td>
+                              <StatusChip
+                                tone={p.status === 'confirmed' ? 'success' : p.status === 'pending' ? 'warning' : 'danger'}
+                                label={p.status}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             )}
 
             {tab === 'history' && (

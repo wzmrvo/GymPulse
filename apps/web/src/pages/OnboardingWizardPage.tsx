@@ -237,7 +237,7 @@ export function OnboardingWizardPage() {
                     border: '1px solid var(--border)',
                     textDecoration: 'none',
                     color: 'inherit',
-                    background: s.completed ? '#f0fdfa' : 'var(--surface)',
+                    background: s.completed ? 'var(--success-tint)' : 'var(--surface)',
                   }}
                 >
                   {s.completed ? (
@@ -276,7 +276,7 @@ export function OnboardingWizardPage() {
                     gap: 8,
                     fontSize: '0.84rem',
                     fontWeight: 600,
-                    background: done ? '#f0fdfa' : 'var(--surface-subtle)',
+                    background: done ? 'var(--success-tint)' : 'var(--surface-subtle)',
                   }}
                 >
                   {done ? (
@@ -407,7 +407,7 @@ export function OnboardingWizardPage() {
       </section>
 
       {wizard && (
-        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, background: '#f0fdfa' }}>
+        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, background: 'var(--success-tint)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Sparkles size={20} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
             <div>

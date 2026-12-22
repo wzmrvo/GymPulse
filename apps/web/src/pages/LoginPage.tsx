@@ -33,7 +33,7 @@ export function LoginPage() {
     <div className="auth-page">
       <div className="auth-card">
         <div style={{ marginBottom: 14 }}>
-          <BrandLogo variant="light" size={40} subtitle="FITNESS OPERATIONS SaaS" />
+          <BrandLogo variant="light" size={40} subtitle="FITNESS OPERATIONS SaaS" motion="reveal" />
         </div>
         <p className="page-subtitle" style={{ marginBottom: 22 }}>
           Sign in to manage your gym organization or platform console.

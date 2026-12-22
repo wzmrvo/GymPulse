@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { BrandPulseLoader } from './components/BrandLogo';
 import { Layout } from './components/Layout';
-import { LoadingState } from './components/StateViews';
 import { ToastProvider } from './components/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
@@ -44,8 +44,8 @@ function ProtectedRoutes() {
   if (loading) {
     return (
       <div className="auth-page">
-        <div style={{ width: '100%', maxWidth: 680 }}>
-          <LoadingState label="Checking session..." />
+        <div className="auth-card" style={{ display: 'flex', justifyContent: 'center', padding: 40, maxWidth: 320 }}>
+          <BrandPulseLoader size={34} label="Checking session..." />
         </div>
       </div>
     );

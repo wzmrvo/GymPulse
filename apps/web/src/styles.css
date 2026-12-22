@@ -83,7 +83,15 @@
     0 4px 10px -2px rgba(11, 18, 32, 0.06),
     0 0 0 1px rgba(15, 23, 42, 0.06);
 
-  /* Motion Easing Tokens (Emil + Jakub) */
+  /* Semantic Surface Tints */
+  --info-tint: #eff6ff;
+  --success-tint: #f0fdfa;
+
+  /* Motion Duration & Easing Tokens (Emil + Jakub) */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --duration-brand: 620ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -135,24 +143,22 @@ table td {
   font-variant-numeric: tabular-nums;
 }
 
-/* Keyframes (finite enter animations only — zero looping pulses) */
+/* Keyframes — GPU-only crisp enters (no blur on text/tables; zero infinite status pulses) */
 @keyframes surfaceEnter {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
-    filter: blur(4px);
+    transform: translateY(6px) scale(0.988);
   }
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: blur(0);
   }
 }
 
 @keyframes pageEnter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -178,6 +184,56 @@ table td {
   }
 }
 
+/* Signature GYMPULSE ECG Logo Motion (exact SVG paths, zero distortion) */
+@keyframes ecgTraceReveal {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.35;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes ecgSweepLoader {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.28;
+  }
+  50% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -100;
+    opacity: 0.28;
+  }
+}
+
+.brand-logo-svg .ecg-trace {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+}
+
+.brand-logo-reveal .ecg-trace {
+  animation: ecgTraceReveal var(--duration-brand) var(--ease-enter) both;
+}
+
+.brand-logo-reveal .ecg-trace-exit {
+  animation: ecgTraceReveal var(--duration-brand) var(--ease-enter) 90ms both;
+}
+
+.brand-logo-hover:hover .ecg-trace,
+.brand-logo-hover:focus-visible .ecg-trace {
+  animation: ecgTraceReveal 460ms var(--ease-out) both;
+}
+
+.brand-loader-svg .ecg-loader-wave {
+  stroke-dasharray: 100;
+  animation: ecgSweepLoader 1.45s var(--ease-out) infinite;
+}
+
 /* ============================================================================
    App Shell & Sidebar
    ============================================================================ */
@@ -185,20 +241,63 @@ table td {
   display: grid;
   grid-template-columns: 252px 1fr;
   min-height: 100vh;
+  transition: grid-template-columns var(--duration-base) var(--ease-enter);
+}
+
+.app-shell.sidebar-collapsed {
+  grid-template-columns: 72px 1fr;
 }
 
 .sidebar {
   background: var(--ink-950);
   color: #f8fafc;
-  padding: 20px 14px;
+  padding: 18px 12px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   position: sticky;
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  overflow-x: hidden;
   border-right: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.sidebar.is-collapsed .nav-section-label,
+.sidebar.is-collapsed .nav-link span,
+.sidebar.is-collapsed .sidebar-user-meta,
+.sidebar.is-collapsed .sidebar-footer .btn span,
+.sidebar.is-collapsed .brand-sub {
+  display: none;
+}
+
+.sidebar.is-collapsed .nav-link {
+  justify-content: center;
+  padding: 9px;
+}
+
+.sidebar.is-collapsed .sidebar-user-row {
+  justify-content: center;
+}
+
+.sidebar-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.sidebar-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
 }
 
 .sidebar.sidebar-admin {
@@ -303,7 +402,9 @@ table td {
   background: var(--primary-700);
   color: #ffffff;
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 3px 0 0 var(--cyan-500),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .sidebar-admin .nav-link.active {
@@ -471,7 +572,8 @@ table td {
 }
 
 .branch-select {
-  height: 38px;
+  height: 36px;
+  line-height: 36px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -480,6 +582,7 @@ table td {
   font-family: inherit;
   font-size: 0.84rem;
   font-weight: 500;
+  vertical-align: middle;
 }
 
 .content {
@@ -1389,7 +1492,41 @@ code {
     padding: 0 10px;
   }
   .topbar {
-    padding: 10px 14px;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .topbar-left {
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+  }
+  .topbar-org-name {
+    font-size: 0.88rem;
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+  }
+  .topbar-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .branch-select {
+    height: 34px;
+    line-height: 34px;
+    font-size: 0.78rem;
+    max-width: 118px;
+    padding: 0 6px;
+    margin: 0;
+    vertical-align: middle;
+  }
+  .sidebar-collapse-btn {
+    display: none;
+  }
+  .hero-plan-meta {
+    gap: 4px 10px;
+  }
+  .hero-plan-meta span[aria-hidden="true"] {
+    display: none;
   }
   .topbar-search {
     display: none;
