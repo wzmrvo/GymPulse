@@ -1346,10 +1346,12 @@ code {
 }
 
 .auth-split {
+  position: relative;
   min-height: 100vh;
   display: grid;
   grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
   background: var(--surface);
+  overflow-x: clip;
 }
 
 .auth-hero {
@@ -1369,6 +1371,8 @@ code {
   background-position: center;
   opacity: 0.24;
   mix-blend-mode: luminosity;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 58%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 58%, transparent 100%);
   pointer-events: none;
 }
 
@@ -1376,9 +1380,11 @@ code {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(148, 163, 184, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+    linear-gradient(rgba(148, 163, 184, 0.075) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.075) 1px, transparent 1px);
   background-size: 38px 38px;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 62%, transparent 100%);
   pointer-events: none;
 }
 
@@ -1386,8 +1392,19 @@ code {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 18% 18%, rgba(0, 216, 255, 0.12), transparent 46%),
-    radial-gradient(circle at 85% 82%, rgba(0, 102, 255, 0.16), transparent 48%);
+    radial-gradient(circle at 18% 18%, rgba(0, 216, 255, 0.13), transparent 46%),
+    radial-gradient(circle at 86% 78%, rgba(0, 102, 255, 0.16), transparent 48%);
+  pointer-events: none;
+}
+
+.auth-hero::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 140px;
+  background: linear-gradient(90deg, transparent 0%, rgba(11, 19, 43, 0.55) 70%, rgba(11, 19, 43, 0.78) 100%);
   pointer-events: none;
 }
 
@@ -1592,11 +1609,28 @@ code {
 
 /* Right White Panel */
 .auth-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
   background: var(--surface);
   padding: 24px 36px;
+}
+
+.auth-panel::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 72px;
+  background: linear-gradient(90deg, rgba(11, 19, 43, 0.07) 0%, transparent 100%);
+  pointer-events: none;
+}
+
+.auth-panel > * {
+  position: relative;
+  z-index: 1;
 }
 
 .auth-panel-topbar {
@@ -1908,6 +1942,26 @@ code {
 @media (max-width: 960px) {
   .auth-split {
     grid-template-columns: 1fr;
+  }
+
+  .auth-hero-photo,
+  .auth-hero-grid {
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 66%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 0%, #000 66%, transparent 100%);
+  }
+
+  .auth-hero::after {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 72px;
+    background: linear-gradient(180deg, transparent 0%, rgba(11, 19, 43, 0.55) 100%);
+  }
+
+  .auth-panel::before {
+    display: none;
   }
 
   .auth-hero {
@@ -3923,11 +3977,48 @@ code {
   border-color: var(--cyan-500);
 }
 
-:root[data-theme='dark'] .auth-panel,
+:root[data-theme='dark'] .auth-split {
+  background:
+    radial-gradient(ellipse 46% 78% at 50% 48%, rgba(0, 102, 255, 0.14), rgba(0, 216, 255, 0.04) 44%, transparent 72%),
+    linear-gradient(110deg, #081227 0%, #0b162f 48%, #0d182d 100%);
+}
+
+:root[data-theme='dark'] .auth-hero {
+  background: transparent;
+}
+
+:root[data-theme='dark'] .auth-hero::after {
+  width: 180px;
+  background: linear-gradient(90deg, transparent 0%, rgba(11, 22, 47, 0.55) 68%, transparent 100%);
+}
+
+:root[data-theme='dark'] .auth-panel {
+  background: linear-gradient(90deg, transparent 0%, rgba(13, 24, 45, 0.65) 18%, rgba(13, 24, 45, 0.92) 100%);
+  color: var(--ink-950);
+}
+
+:root[data-theme='dark'] .auth-panel::before {
+  left: -90px;
+  width: 180px;
+  background: radial-gradient(ellipse at center, rgba(0, 102, 255, 0.12) 0%, transparent 70%);
+}
+
 :root[data-theme='dark'] .auth-divider span,
 :root[data-theme='dark'] .auth-secondary-action {
-  background: var(--surface);
+  background: #0d182d;
   color: var(--ink-950);
+}
+
+@media (max-width: 960px) {
+  :root[data-theme='dark'] .auth-hero::after {
+    width: 100%;
+    height: 90px;
+    background: linear-gradient(180deg, transparent 0%, rgba(11, 22, 47, 0.72) 100%);
+  }
+
+  :root[data-theme='dark'] .auth-panel {
+    background: transparent;
+  }
 }
 
 :root[data-theme='dark'] .auth-btn-primary {

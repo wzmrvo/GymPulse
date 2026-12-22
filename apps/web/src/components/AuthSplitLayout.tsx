@@ -1,5 +1,6 @@
-import { Activity, Lock, QrCode, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { Activity, Lock, Moon, QrCode, ShieldCheck, Sun, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useTheme } from '../context/ThemeContext';
 import { BrandLogo } from './BrandLogo';
 
 interface AuthSplitLayoutProps {
@@ -43,6 +44,7 @@ export function AuthSplitLayout({
   trustText = 'Private, protected workspace for your gym',
   children,
 }: AuthSplitLayoutProps) {
+  const { theme, toggleTheme } = useTheme();
   return (
     <div className="auth-split">
       {/* Left Architectural Brand Panel */}
@@ -112,7 +114,19 @@ export function AuthSplitLayout({
       <main className="auth-panel">
         <div className="auth-panel-topbar">
           <div>{topLeft}</div>
-          <div>{topRight}</div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            {topRight}
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-pressed={theme === 'dark'}
+            >
+              {theme === 'dark' ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
 
         <div className="auth-panel-center">
