@@ -1332,6 +1332,17 @@ code {
   padding: 36px 48px;
 }
 
+.auth-hero-photo {
+  position: absolute;
+  inset: 0;
+  background-image: url('/images/auth-bg-gym.jpg');
+  background-size: cover;
+  background-position: center;
+  opacity: 0.24;
+  mix-blend-mode: luminosity;
+  pointer-events: none;
+}
+
 .auth-hero-grid {
   position: absolute;
   inset: 0;
@@ -2026,12 +2037,90 @@ code {
 
 /* Digital ID Card Preview */
 .id-card-preview {
-  border: 2px solid var(--ink-950);
-  border-radius: 14px;
+  position: relative;
+  border: 1px solid rgba(0, 216, 255, 0.35);
+  border-radius: 16px;
   padding: 22px;
-  background: linear-gradient(135deg, #ffffff 0%, var(--primary-50) 100%);
+  background:
+    linear-gradient(155deg, rgba(11, 19, 43, 0.88) 0%, rgba(11, 19, 43, 0.62) 100%),
+    url('/images/id-card-bg.jpg') center / cover no-repeat;
+  color: #ffffff;
   max-width: 400px;
   margin: 0 auto;
+  box-shadow: 0 20px 40px -16px rgba(11, 19, 43, 0.55);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.id-card-preview code {
+  background: rgba(0, 216, 255, 0.14);
+  color: #7ee8fa;
+  border: 1px solid rgba(0, 216, 255, 0.28);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.kiosk-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 28px 16px 40px;
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+}
+
+.pricing-hero-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 28px;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 30px;
+}
+
+.pricing-hero-copy {
+  padding: 36px 32px 36px 40px;
+}
+
+.pricing-hero-media {
+  position: relative;
+  height: 100%;
+  min-height: 260px;
+  background: var(--ink-950);
+}
+
+.pricing-hero-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+@media (max-width: 860px) {
+  .pricing-hero-card {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .pricing-hero-copy {
+    padding: 24px 20px;
+  }
+
+  .pricing-hero-media {
+    min-height: 190px;
+    max-height: 220px;
+  }
+
+  .kiosk-shell {
+    background-attachment: scroll;
+    padding: 18px 12px 32px;
+  }
 }
 
 /* Mobile Bottom Nav Bar (hidden on desktop) */

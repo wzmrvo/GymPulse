@@ -51,16 +51,32 @@ export function PublicGymProfilePage() {
 
         {profile && (
           <div style={{ display: 'grid', gap: 18 }}>
-            <div className="card">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+              <div style={{ position: 'relative', height: 'clamp(150px, 24vw, 220px)', background: 'var(--ink-950)' }}>
+                <img
+                  src="/images/gym-hero-cover.jpg"
+                  alt=""
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                />
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    background: 'linear-gradient(180deg, rgba(11,19,43,0.14) 0%, rgba(11,19,43,0.72) 100%)',
+                  }}
+                />
+              </div>
+              <div style={{ padding: '0 22px 22px' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap', marginTop: -36, position: 'relative' }}>
                 {profile.logoUrl ? (
-                  <img src={profile.logoUrl} alt={`${profile.name} logo`} style={{ width: 72, height: 72, borderRadius: 14, objectFit: 'cover', border: '1px solid var(--slate-200)' }} />
+                  <img src={profile.logoUrl} alt={`${profile.name} logo`} style={{ width: 80, height: 80, borderRadius: 16, objectFit: 'cover', border: '4px solid #fff', background: '#fff', boxShadow: '0 10px 24px -10px rgba(11,19,43,0.4)' }} />
                 ) : (
-                  <div style={{ width: 72, height: 72, borderRadius: 14, background: '#0B132B', color: '#fff', display: 'grid', placeItems: 'center', fontSize: '1.4rem', fontWeight: 800 }}>
+                  <div style={{ width: 80, height: 80, borderRadius: 16, background: '#0B132B', color: '#fff', display: 'grid', placeItems: 'center', fontSize: '1.5rem', fontWeight: 800, border: '4px solid #fff', boxShadow: '0 10px 24px -10px rgba(11,19,43,0.4)' }}>
                     {profile.name.slice(0, 2).toUpperCase()}
                   </div>
                 )}
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, paddingTop: 40, minWidth: 220 }}>
                   <h1 style={{ margin: 0, fontSize: '1.6rem' }}>{profile.name}</h1>
                   {profile.branding?.tagline && (
                     <div style={{ color: 'var(--slate-600)', marginTop: 4 }}>{profile.branding.tagline}</div>
@@ -102,6 +118,7 @@ export function PublicGymProfilePage() {
                   <Clock size={14} aria-hidden="true" /> <span>{operatingHours}</span>
                 </div>
               )}
+              </div>
             </div>
 
             {announcements && (

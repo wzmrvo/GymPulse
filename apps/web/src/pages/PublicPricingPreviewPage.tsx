@@ -120,13 +120,22 @@ export function PublicPricingPreviewPage() {
           </div>
         </header>
 
-        <section style={{ textAlign: 'center', marginBottom: 32 }}>
-          <h1 style={{ margin: '0 0 10px', fontSize: 'clamp(1.75rem, 3.6vw, 2.45rem)', fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-950)' }}>
-            Simple pricing. One plan per gym organization.
-          </h1>
-          <p style={{ margin: '0 auto', maxWidth: 620, fontSize: '1rem', color: 'var(--slate-600)' }}>
-            Choose Solo Gym, Multi-Branch, or Enterprise. Annual billing charges 10 months for 12 months of service and locks your rate for the full year.
-          </p>
+        <section className="pricing-hero-card">
+          <div className="pricing-hero-copy">
+            <h1 style={{ margin: '0 0 12px', fontSize: 'clamp(1.7rem, 3.2vw, 2.35rem)', lineHeight: 1.12, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-950)' }}>
+              Simple pricing. One plan per gym organization.
+            </h1>
+            <p style={{ margin: 0, maxWidth: 540, fontSize: '0.98rem', lineHeight: 1.55, color: 'var(--slate-600)' }}>
+              Choose Solo Gym, Multi-Branch, or Enterprise. Annual billing charges 10 months for 12 months of service and locks your rate for the full year.
+            </p>
+          </div>
+          <div className="pricing-hero-media">
+            <img
+              src="/images/pricing-studio.jpg"
+              alt="Modern sunlit multi-branch fitness studio front desk"
+              loading="eager"
+            />
+          </div>
         </section>
 
         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 20, flexWrap: 'wrap', marginBottom: 28 }}>

@@ -100,17 +100,34 @@ export function PublicGymDirectoryPage() {
                 key={g.organizationId}
                 to={`/gyms/${encodeURIComponent(g.slug)}`}
                 className="card"
-                style={{ textDecoration: 'none', color: 'inherit', display: 'grid', gap: 10 }}
+                style={{ textDecoration: 'none', color: 'inherit', display: 'grid', gap: 10, padding: 0, overflow: 'hidden' }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ position: 'relative', height: 112, background: 'var(--ink-950)' }}>
+                  <img
+                    src="/images/gym-hero-cover.jpg"
+                    alt=""
+                    loading="lazy"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      background: 'linear-gradient(180deg, rgba(11,19,43,0.12) 0%, rgba(11,19,43,0.68) 100%)',
+                    }}
+                  />
+                </div>
+                <div style={{ padding: '0 16px 16px', display: 'grid', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: -30, position: 'relative' }}>
                   {g.logoUrl ? (
-                    <img src={g.logoUrl} alt={`${g.name} logo`} style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--slate-200)' }} />
+                    <img src={g.logoUrl} alt={`${g.name} logo`} style={{ width: 52, height: 52, borderRadius: 12, objectFit: 'cover', border: '3px solid #fff', background: '#fff', boxShadow: '0 6px 16px -6px rgba(11,19,43,0.35)' }} />
                   ) : (
-                    <div style={{ width: 48, height: 48, borderRadius: 10, background: 'var(--navy-900, #0B132B)', color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700 }}>
+                    <div style={{ width: 52, height: 52, borderRadius: 12, background: 'var(--ink-950)', color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700, border: '3px solid #fff', boxShadow: '0 6px 16px -6px rgba(11,19,43,0.35)' }}>
                       {g.name.slice(0, 2).toUpperCase()}
                     </div>
                   )}
-                  <div>
+                  <div style={{ paddingTop: 22 }}>
                     <div style={{ fontWeight: 700, fontSize: '1rem' }}>{g.name}</div>
                     {g.branding?.city && (
                       <div style={{ fontSize: '0.8rem', color: 'var(--slate-500)', display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -137,6 +154,7 @@ export function PublicGymDirectoryPage() {
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--slate-500)' }}>
                   {g.activeBranchCount} active branch(es)
+                </div>
                 </div>
               </Link>
             ))}

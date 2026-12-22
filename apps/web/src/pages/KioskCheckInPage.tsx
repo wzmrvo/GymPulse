@@ -235,12 +235,9 @@ export function KioskCheckInPage() {
 
   return (
     <div
-      className="auth-page"
+      className="kiosk-shell"
       style={{
-        alignItems: 'flex-start',
-        paddingTop: 28,
-        paddingBottom: 40,
-        background: `radial-gradient(circle at 15% 10%, ${accent}18, transparent 42%), var(--bg-page)`,
+        backgroundImage: `linear-gradient(160deg, rgba(11, 19, 43, 0.78) 0%, rgba(11, 19, 43, 0.64) 50%, ${accent}38 100%), url('/images/gym-hero-cover.jpg')`,
       }}
     >
       <div

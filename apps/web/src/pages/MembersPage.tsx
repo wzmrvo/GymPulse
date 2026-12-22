@@ -474,8 +474,8 @@ export function MembersPage() {
                   <code style={{ fontSize: '0.8rem' }}>{selectedIdMember.gymId}</code>
                 </div>
               </div>
-              <div style={{ fontSize: '0.84rem', marginBottom: 12, color: 'var(--slate-700)' }}>
-                Status: <strong>{selectedIdMember.activeMembershipStatus ?? 'No plan'}</strong>
+              <div style={{ fontSize: '0.84rem', marginBottom: 12, color: 'rgba(226, 232, 240, 0.92)' }}>
+                Status: <strong style={{ color: '#ffffff' }}>{selectedIdMember.activeMembershipStatus ?? 'No plan'}</strong>
                 {selectedIdMember.activeMembershipEndDate &&
                   ` (exp ${selectedIdMember.activeMembershipEndDate})`}
               </div>

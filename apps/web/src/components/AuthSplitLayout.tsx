@@ -47,6 +47,7 @@ export function AuthSplitLayout({
     <div className="auth-split">
       {/* Left Architectural Brand Panel */}
       <aside className="auth-hero" aria-label="GYMPULSE Platform Overview">
+        <div className="auth-hero-photo" aria-hidden="true" />
         <div className="auth-hero-grid" aria-hidden="true" />
         <div className="auth-hero-glow" aria-hidden="true" />
 
