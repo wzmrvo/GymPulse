@@ -1,7 +1,9 @@
-import type { AdminOrganizationRowDto, CursorPage, RecordStatus } from '@gympulse/shared';
+import { formatCentavos, type AdminOrganizationRowDto, type CursorPage, type RecordStatus } from '@gympulse/shared';
 import {
   BadgeCheck,
   Building2,
+  ExternalLink,
+  Eye,
   Flag,
   PauseCircle,
   PlayCircle,
@@ -9,12 +11,65 @@ import {
   ShieldAlert,
   Trash2,
   Trophy,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../../components/StateViews';
 import { useToast } from '../../components/Toast';
 import { ApiClientError, apiRequest } from '../../lib/api';
+
+interface AdminOrgProfileDto {
+  id: string;
+  name: string;
+  slug: string;
+  ownershipType: string;
+  publicProfileEnabled: boolean;
+  profile: {
+    description?: string | null;
+    category?: string | null;
+    operatingHours?: string | null;
+    facilities?: string[];
+    website?: string | null;
+    city?: string | null;
+    region?: string | null;
+    country?: string | null;
+  };
+  verificationStatus: string;
+  verificationBadgeType: string | null;
+  ownerDisplayName: string;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  addressText: string | null;
+  walkInRateCentavos: number | null;
+  paymentMethods: string[];
+  currencyCode: string;
+  defaultTimezone: string;
+  branding: {
+    primaryColor?: string | null;
+    secondaryColor?: string | null;
+    tagline?: string | null;
+    location?: string | null;
+  };
+  logoFileId: string | null;
+  gymrankOptIn: boolean;
+  gymrankVerified: boolean;
+  gymrankDisqualified: boolean;
+  status: string;
+  lifecycleStatus: string;
+  memberCount: number;
+  staffCount: number;
+  branches: Array<{
+    id: string;
+    name: string;
+    code: string;
+    addressText: string | null;
+    isMain: boolean;
+    status: string;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
 
 const PRESET_FLAGS = [
   'sms_reminders_pilot',
@@ -55,6 +110,10 @@ export function AdminOrganizationsPage() {
   const [deleteSecondsLeft, setDeleteSecondsLeft] = useState(5);
   const [submittingDelete, setSubmittingDelete] = useState(false);
 
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileData, setProfileData] = useState<AdminOrgProfileDto | null>(null);
+
   const load = useCallback(async (q = '', st: 'all' | RecordStatus = 'all') => {
     setLoading(true);
     setError('');
@@ -81,6 +140,24 @@ export function AdminOrganizationsPage() {
     const t = window.setTimeout(() => setDeleteSecondsLeft((s) => Math.max(0, s - 1)), 1000);
     return () => window.clearTimeout(t);
   }, [deleteModalOrg, deleteSecondsLeft]);
+
+  const openProfileModal = async (org: AdminOrganizationRowDto) => {
+    setProfileModalOpen(true);
+    setProfileLoading(true);
+    setProfileData(null);
+    setError('');
+    try {
+      const res = await apiRequest<{ data: AdminOrgProfileDto }>(
+        `/admin/platform-monitor/organizations/${org.id}/profile`,
+      );
+      setProfileData(res.data);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to load gym profile');
+      setProfileModalOpen(false);
+    } finally {
+      setProfileLoading(false);
+    }
+  };
 
   const openDeleteModal = (org: AdminOrganizationRowDto) => {
     setDeleteModalOrg(org);
@@ -388,6 +465,14 @@ export function AdminOrganizationsPage() {
                             <Trophy size={13} aria-hidden="true" />
                             <span>GymRank</span>
                           </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void openProfileModal(org)}
+                          >
+                            <Eye size={13} aria-hidden="true" />
+                            <span>Profile</span>
+                          </button>
                           <Link
                             to={`/admin/inspect?orgId=${encodeURIComponent(org.id)}`}
                             className="btn btn-secondary btn-sm"
@@ -613,6 +698,146 @@ export function AdminOrganizationsPage() {
           </form>
         </div>
       )}
+      {/* View Gym Profile Modal (exact profile set in owner dashboard) */}
+      {profileModalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="View gym profile" onClick={() => setProfileModalOpen(false)}>
+          <div className="modal-card" style={{ maxWidth: 640, maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                {profileData?.logoFileId ? (
+                  <img
+                    src={`/api/v1/admin/platform-monitor/organizations/${profileData.id}/logo`}
+                    alt={`${profileData.name} logo`}
+                    style={{ width: 52, height: 52, borderRadius: 12, objectFit: 'cover', border: '1px solid var(--border)' }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 52,
+                      height: 52,
+                      borderRadius: 12,
+                      background: profileData?.branding?.primaryColor || 'var(--ink-950)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 800,
+                      fontSize: '1.1rem',
+                    }}
+                  >
+                    {(profileData?.name ?? 'GP').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{profileData?.name ?? 'Loading...'}</h2>
+                  {profileData && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--slate-500)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
+                      <code>{profileData.slug}</code>
+                      <StatusChip tone={profileData.status === 'active' ? 'success' : 'warning'} label={profileData.status} />
+                      <StatusChip tone={profileData.publicProfileEnabled ? 'info' : 'neutral'} label={profileData.publicProfileEnabled ? 'Public' : 'Private'} />
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setProfileModalOpen(false)} aria-label="Close profile modal">
+                <X size={16} />
+              </button>
+            </div>
+
+            {profileLoading || !profileData ? (
+              <LoadingState label="Loading gym profile..." />
+            ) : (
+              <div style={{ display: 'grid', gap: 14 }}>
+                {(profileData.branding?.tagline || profileData.profile?.description) && (
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border)' }}>
+                    {profileData.branding?.tagline && (
+                      <div style={{ fontWeight: 700, fontSize: '0.92rem', marginBottom: 4 }}>{profileData.branding.tagline}</div>
+                    )}
+                    {profileData.profile?.description && (
+                      <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--slate-600)' }}>{profileData.profile.description}</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid-2" style={{ gap: 10, fontSize: '0.85rem' }}>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Owner:</span> <strong>{profileData.ownerDisplayName}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Ownership:</span> <strong style={{ textTransform: 'capitalize' }}>{profileData.ownershipType.replace(/_/g, ' ')}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Contact Email:</span> <strong>{profileData.contactEmail || '—'}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Contact Phone:</span> <strong>{profileData.contactPhone || '—'}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Address:</span> <strong>{profileData.addressText || profileData.branding?.location || '—'}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Category:</span> <strong>{profileData.profile?.category || '—'}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Operating Hours:</span> <strong>{profileData.profile?.operatingHours || '—'}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Walk-In Rate:</span> <strong>{profileData.walkInRateCentavos !== null ? formatCentavos(profileData.walkInRateCentavos, profileData.currencyCode) : '—'}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Timezone / Currency:</span> <strong>{profileData.defaultTimezone} · {profileData.currencyCode}</strong></div>
+                  <div><span style={{ color: 'var(--slate-500)' }}>Members / Staff:</span> <strong>{profileData.memberCount} members · {profileData.staffCount} staff</strong></div>
+                </div>
+
+                {profileData.paymentMethods.length > 0 && (
+                  <div>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--slate-500)', marginBottom: 4 }}>Accepted Payment Methods</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {profileData.paymentMethods.map((m) => (
+                        <StatusChip key={m} tone="neutral" label={m} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {Array.isArray(profileData.profile?.facilities) && profileData.profile.facilities.length > 0 && (
+                  <div>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--slate-500)', marginBottom: 4 }}>Facilities</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {profileData.profile.facilities.map((f) => (
+                        <StatusChip key={f} tone="info" label={f} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--slate-500)', marginBottom: 6 }}>
+                    Branches ({profileData.branches.length})
+                  </div>
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {profileData.branches.map((b) => (
+                      <div key={b.id} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem' }}>
+                        <div>
+                          <strong>{b.name}</strong> <code>({b.code})</code> {b.isMain && <StatusChip tone="info" label="Main" />}
+                          {b.addressText && <div style={{ fontSize: '0.76rem', color: 'var(--slate-500)' }}>{b.addressText}</div>}
+                        </div>
+                        <StatusChip tone={b.status === 'active' ? 'success' : 'neutral'} label={b.status} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: 8 }}>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--slate-500)' }}>
+                    Updated {new Date(profileData.updatedAt).toLocaleString()}
+                  </span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {profileData.publicProfileEnabled && (
+                      <a
+                        href={`/gyms/${encodeURIComponent(profileData.slug)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary btn-sm"
+                        style={{ textDecoration: 'none' }}
+                      >
+                        <ExternalLink size={13} aria-hidden="true" /> Open Public Page
+                      </a>
+                    )}
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setProfileModalOpen(false)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Permanent Organization Delete Modal (Super Admin Authority) */}
       {deleteModalOrg && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Permanently delete organization">

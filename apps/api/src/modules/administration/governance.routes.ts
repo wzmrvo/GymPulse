@@ -629,6 +629,153 @@ const permanentDeleteOrgSchema = z
  * raw DELETE grants on audit_logs, member_payments, or organizations.
  * Allowed ONLY when status/lifecycle_status is suspended, archived, or pending_deletion.
  */
+adminPlatformMonitorRoutes.get(
+  '/organizations/:id/profile',
+  requireAdminPermission('organizations.read'),
+  rateLimit('read', 120),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = c.req.param('id');
+    if (!/^[0-9a-fA-F-]{36}$/.test(orgId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Invalid organization ID');
+    }
+    const db = c.get('db');
+
+    const data = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const res = await tx.query<{
+        id: string;
+        name: string;
+        slug: string;
+        ownership_type: string;
+        public_profile_enabled: boolean;
+        profile_json: Record<string, unknown> | null;
+        verification_status: string;
+        verification_badge_type: string | null;
+        owner_display_name: string;
+        contact_email: string | null;
+        contact_phone: string | null;
+        address_text: string | null;
+        walk_in_rate_centavos: string | null;
+        payment_methods_json: string[] | null;
+        currency_code: string;
+        default_timezone: string;
+        branding_json: Record<string, unknown> | null;
+        logo_file_id: string | null;
+        gymrank_opt_in: boolean;
+        gymrank_verified: boolean;
+        gymrank_disqualified: boolean;
+        status: string;
+        lifecycle_status: string;
+        created_at: Date;
+        updated_at: Date;
+        member_count: string;
+        staff_count: string;
+      }>(
+        `SELECT o.id, o.name, o.slug, o.ownership_type, o.public_profile_enabled,
+                o.profile_json, o.verification_status, o.verification_badge_type,
+                o.owner_display_name, o.contact_email, o.contact_phone, o.address_text,
+                o.walk_in_rate_centavos::text, o.payment_methods_json,
+                o.currency_code, o.default_timezone, o.branding_json, o.logo_file_id,
+                o.gymrank_opt_in, o.gymrank_verified, o.gymrank_disqualified,
+                o.status::text, o.lifecycle_status, o.created_at, o.updated_at,
+                COALESCE((SELECT count(*) FROM members m WHERE m.organization_id = o.id AND m.deleted_at IS NULL), 0)::text AS member_count,
+                COALESCE((SELECT count(*) FROM organization_memberships om WHERE om.organization_id = o.id AND om.status = 'active' AND om.role <> 'owner'), 0)::text AS staff_count
+           FROM organizations o
+          WHERE o.id = $1
+          LIMIT 1`,
+        [orgId],
+      );
+      const r = res.rows[0];
+      if (!r) throw new AppError(404, 'NOT_FOUND', 'Organization not found');
+
+      const brRes = await tx.query<{
+        id: string;
+        name: string;
+        code: string;
+        address_text: string | null;
+        is_main: boolean;
+        status: string;
+      }>(
+        `SELECT id, name, code, address_text, is_main, status::text
+           FROM branches
+          WHERE organization_id = $1
+          ORDER BY is_main DESC, name ASC`,
+        [orgId],
+      );
+
+      return {
+        id: r.id,
+        name: r.name,
+        slug: r.slug,
+        ownershipType: r.ownership_type,
+        publicProfileEnabled: Boolean(r.public_profile_enabled),
+        profile: r.profile_json ?? {},
+        verificationStatus: r.verification_status,
+        verificationBadgeType: r.verification_badge_type,
+        ownerDisplayName: r.owner_display_name,
+        contactEmail: r.contact_email,
+        contactPhone: r.contact_phone,
+        addressText: r.address_text,
+        walkInRateCentavos: r.walk_in_rate_centavos !== null ? Number(r.walk_in_rate_centavos) : null,
+        paymentMethods: Array.isArray(r.payment_methods_json) ? r.payment_methods_json : [],
+        currencyCode: r.currency_code.trim(),
+        defaultTimezone: r.default_timezone,
+        branding: r.branding_json ?? {},
+        logoFileId: r.logo_file_id,
+        gymrankOptIn: Boolean(r.gymrank_opt_in),
+        gymrankVerified: Boolean(r.gymrank_verified),
+        gymrankDisqualified: Boolean(r.gymrank_disqualified),
+        status: r.status,
+        lifecycleStatus: r.lifecycle_status,
+        memberCount: Number(r.member_count),
+        staffCount: Number(r.staff_count),
+        branches: brRes.rows.map((b) => ({
+          id: b.id,
+          name: b.name,
+          code: b.code,
+          addressText: b.address_text,
+          isMain: b.is_main,
+          status: b.status,
+        })),
+        createdAt: new Date(r.created_at).toISOString(),
+        updatedAt: new Date(r.updated_at).toISOString(),
+      };
+    });
+
+    return c.json({ data }, 200);
+  },
+);
+
+adminPlatformMonitorRoutes.get(
+  '/organizations/:id/logo',
+  requireAdminPermission('organizations.read'),
+  rateLimit('read', 120),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = c.req.param('id');
+    const db = c.get('db');
+    const storage = c.get('storage');
+
+    const meta = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const res = await tx.query<{ object_key: string; mime_type: string }>(
+        `SELECT sf.object_key, sf.mime_type
+           FROM organizations o
+           JOIN stored_files sf ON sf.organization_id = o.id AND sf.id = o.logo_file_id
+          WHERE o.id = $1 AND sf.deleted_at IS NULL
+          LIMIT 1`,
+        [orgId],
+      );
+      return res.rows[0] ?? null;
+    });
+    if (!meta) throw new AppError(404, 'NOT_FOUND', 'Logo not found');
+    const bytes = await storage.getObject(orgId, meta.object_key);
+    if (!bytes) throw new AppError(404, 'NOT_FOUND', 'Logo file missing');
+    c.header('Content-Type', meta.mime_type);
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.body(bytes.slice().buffer, 200);
+  },
+);
+
 adminPlatformMonitorRoutes.delete(
   '/organizations/:id',
   requireAdminPermission('organizations.write'),
