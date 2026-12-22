@@ -3830,12 +3830,110 @@ code {
   color: var(--ink-900);
 }
 
-:root[data-theme='dark'] a {
+:where(:root[data-theme='dark'] a) {
   color: #60a5fa;
 }
 
-:root[data-theme='dark'] a:hover {
+:where(:root[data-theme='dark'] a:hover) {
   color: #93c5fd;
+}
+
+/* Keep sidebar links crisp white/slate in dark mode (override global `a` link color) */
+:root[data-theme='dark'] .sidebar a,
+:root[data-theme='dark'] .sidebar a.nav-link {
+  color: #e2e8f0;
+}
+
+:root[data-theme='dark'] .sidebar a.nav-link:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .sidebar a.nav-link.active {
+  color: #ffffff;
+  background: rgba(0, 102, 255, 0.22);
+}
+
+:root[data-theme='dark'] .sidebar.sidebar-admin a.nav-link.active {
+  color: #ffffff;
+  background: #1e293b;
+}
+
+/* Keep white hero/card links crisp in dark mode */
+:root[data-theme='dark'] .studio-action-btn {
+  color: #e2e8f0;
+}
+
+:root[data-theme='dark'] .studio-action-btn:hover {
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .mobile-bottom-nav a {
+  color: #cbd5e1;
+}
+
+:root[data-theme='dark'] .mobile-bottom-nav a.active {
+  color: var(--cyan-500);
+}
+
+/* Bold, high-contrast danger/success buttons in dark mode (never pale pink/grey) */
+:root[data-theme='dark'] .btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .btn-danger:disabled {
+  background: rgba(220, 38, 38, 0.4);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+:root[data-theme='dark'] .onboarding-complete-pill {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+:root[data-theme='dark'] .onboarding-complete-pill button {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #ecfdf5;
+}
+
+:root[data-theme='dark'] .onboarding-complete-pill button:hover {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .quick-action-btn:not(.quick-action-btn-primary) {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--ink-950);
+}
+
+:root[data-theme='dark'] .quick-action-btn:not(.quick-action-btn-primary):hover {
+  background: var(--surface-muted);
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .icon-btn-danger {
+  background: rgba(220, 38, 38, 0.12);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+:root[data-theme='dark'] .icon-btn-danger:hover {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
 }
 
 :root[data-theme='dark'] .topbar {
