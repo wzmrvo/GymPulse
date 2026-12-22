@@ -1,12 +1,14 @@
 import type {
+  AdminOrganizationRowDto,
   AdminStorageOrgRowDto,
+  CursorPage,
   DeletionRequestDto,
   DeletionTargetType,
   LegalHoldDto,
   StorageBreakdownRowDto,
   StorageHealthDto,
 } from '@gympulse/shared';
-import { CheckCircle2, HardDrive, Lock, ShieldAlert, Trash2, XCircle } from 'lucide-react';
+import { Building2, CheckCircle2, HardDrive, Lock, PauseCircle, ShieldAlert, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PasswordInput } from '../../components/PasswordInput';
@@ -31,6 +33,7 @@ function deletionTone(status: DeletionRequestDto['status']): 'success' | 'info' 
 export function AdminStorageDeletionPage() {
   const { showToast } = useToast();
   const [orgs, setOrgs] = useState<AdminStorageOrgRowDto[]>([]);
+  const [dirOrgs, setDirOrgs] = useState<AdminOrganizationRowDto[]>([]);
   const [breakdown, setBreakdown] = useState<StorageBreakdownRowDto[]>([]);
   const [deletions, setDeletions] = useState<DeletionRequestDto[]>([]);
   const [health, setHealth] = useState<StorageHealthDto | null>(null);
@@ -38,6 +41,13 @@ export function AdminStorageDeletionPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Direct permanent org deletion modal
+  const [deleteOrgTarget, setDeleteOrgTarget] = useState<AdminOrganizationRowDto | null>(null);
+  const [deleteOrgConfirm, setDeleteOrgConfirm] = useState('');
+  const [deleteOrgReason, setDeleteOrgReason] = useState('');
+  const [deleteOrgStartedAt, setDeleteOrgStartedAt] = useState('');
+  const [deleteOrgSeconds, setDeleteOrgSeconds] = useState(5);
 
   // Create deletion analysis form
   const [orgFilter, setOrgFilter] = useState('');
@@ -66,14 +76,16 @@ export function AdminStorageDeletionPage() {
     setLoading(true);
     setError('');
     try {
-      const [orgsRes, brkRes, delRes, hRes, lhRes] = await Promise.all([
+      const [orgsRes, dirRes, brkRes, delRes, hRes, lhRes] = await Promise.all([
         apiRequest<{ data: AdminStorageOrgRowDto[] }>('/admin/storage'),
+        apiRequest<CursorPage<AdminOrganizationRowDto>>('/admin/organizations'),
         apiRequest<{ data: StorageBreakdownRowDto[] }>('/admin/storage/breakdown'),
         apiRequest<{ data: DeletionRequestDto[] }>('/admin/deletions'),
         apiRequest<{ data: StorageHealthDto }>('/admin/storage/health'),
         apiRequest<{ data: LegalHoldDto[] }>('/admin/legal-holds'),
       ]);
       setOrgs(orgsRes.data);
+      setDirOrgs(dirRes.data);
       setBreakdown(brkRes.data);
       setDeletions(delRes.data);
       setHealth(hRes.data);
@@ -91,6 +103,62 @@ export function AdminStorageDeletionPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!deleteOrgTarget || deleteOrgSeconds <= 0) return;
+    const t = window.setTimeout(() => setDeleteOrgSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [deleteOrgTarget, deleteOrgSeconds]);
+
+  const openDeleteOrgModal = (org: AdminOrganizationRowDto) => {
+    setDeleteOrgTarget(org);
+    setDeleteOrgConfirm('');
+    setDeleteOrgReason('');
+    setDeleteOrgStartedAt(new Date().toISOString());
+    setDeleteOrgSeconds(5);
+    setError('');
+  };
+
+  const handleSuspendForDelete = async (org: AdminOrganizationRowDto) => {
+    setBusy(true);
+    setError('');
+    try {
+      await apiRequest(`/admin/organizations/${org.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'suspended', reason: 'Suspended by Super Admin prior to permanent deletion' }),
+      });
+      showToast(`${org.name} suspended. You can now permanently delete it.`, 'success');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to suspend organization');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePermanentDeleteOrg = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!deleteOrgTarget || deleteOrgSeconds > 0 || deleteOrgConfirm !== 'DELETE') return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiRequest(`/admin/platform-monitor/organizations/${deleteOrgTarget.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({
+          confirmation: 'DELETE',
+          countdownStartedAt: deleteOrgStartedAt,
+          reason: deleteOrgReason.trim(),
+        }),
+      });
+      showToast(`Permanently deleted "${deleteOrgTarget.name}" from PostgreSQL.`, 'success');
+      setDeleteOrgTarget(null);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to permanently delete organization');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleAnalyze = async () => {
     setBusy(true);
@@ -439,6 +507,126 @@ export function AdminStorageDeletionPage() {
           </div>
         )}
       </div>
+
+      {/* Direct Permanent Organization Deletion (Connected to PostgreSQL) */}
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.04rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Building2 size={17} style={{ color: 'var(--status-danger-ink)' }} aria-hidden="true" />
+              <span>Organizations — Permanent Deletion ({dirOrgs.length})</span>
+            </h2>
+            <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+              Active organizations must be suspended or archived first. Deleting executes atomically in PostgreSQL with an immutable platform audit log.
+            </p>
+          </div>
+          <StatusChip tone="danger" label="DB-Connected" />
+        </div>
+        {dirOrgs.length === 0 ? (
+          <EmptyState icon={Building2} title="No organizations found" description="Organizations appear here when registered." />
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Organization</th>
+                  <th>Status</th>
+                  <th>Branches / Staff</th>
+                  <th style={{ textAlign: 'right' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dirOrgs.map((org) => (
+                  <tr key={org.id}>
+                    <td>
+                      <strong>{org.name}</strong>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--slate-500)' }}><code>{org.slug}</code></div>
+                    </td>
+                    <td>
+                      <StatusChip
+                        tone={org.status === 'active' ? 'success' : org.status === 'suspended' ? 'warning' : 'neutral'}
+                        label={org.status}
+                      />
+                    </td>
+                    <td className="tabular-nums">{org.branchCount} br. · {org.staffCount} staff</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {org.status === 'active' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy}
+                          onClick={() => void handleSuspendForDelete(org)}
+                        >
+                          <PauseCircle size={13} aria-hidden="true" /> Suspend First
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={busy}
+                          onClick={() => openDeleteOrgModal(org)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" /> Delete Permanently
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {deleteOrgTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Permanently delete organization">
+          <form className="modal-card form-grid" onSubmit={(e) => void handlePermanentDeleteOrg(e)} style={{ maxWidth: 480 }}>
+            <h3 style={{ margin: 0, color: 'var(--status-danger-ink)' }}>
+              Permanently Delete: {deleteOrgTarget.name}
+            </h3>
+            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--slate-600)' }}>
+              Removes <strong>{deleteOrgTarget.name}</strong> (<code>{deleteOrgTarget.slug}</code>) and all its branches, members, attendance, payments, files, and subscriptions directly from Neon PostgreSQL. An immutable platform audit record is kept.
+            </p>
+            <div className="field">
+              <label htmlFor="sd-del-reason">Audit Reason (min 10 chars)</label>
+              <textarea
+                id="sd-del-reason"
+                required
+                minLength={10}
+                placeholder="e.g., Cleanup archived test organization per owner request"
+                value={deleteOrgReason}
+                onChange={(e) => setDeleteOrgReason(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="sd-del-confirm">Type <code>DELETE</code> to confirm</label>
+              <input
+                id="sd-del-confirm"
+                required
+                placeholder="DELETE"
+                value={deleteOrgConfirm}
+                onChange={(e) => setDeleteOrgConfirm(e.target.value)}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDeleteOrgTarget(null)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-danger btn-sm"
+                disabled={busy || deleteOrgSeconds > 0 || deleteOrgConfirm !== 'DELETE' || deleteOrgReason.trim().length < 10}
+              >
+                {busy
+                  ? 'Deleting...'
+                  : deleteOrgSeconds > 0
+                    ? `Wait ${deleteOrgSeconds}s…`
+                    : 'Delete Organization Permanently'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <ConfirmDialog
         open={confirmAnalyze}
