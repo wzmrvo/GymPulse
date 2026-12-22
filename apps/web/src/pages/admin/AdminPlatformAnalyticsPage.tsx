@@ -40,11 +40,28 @@ interface CostToServePayload {
   }>;
 }
 
+interface PlatformMonitorPayload {
+  databaseSizeBytes: number;
+  objectStorageBytes: number;
+  objectFileCount: number;
+  pendingOrFailedJobs: number;
+  pendingClosureRequests: number;
+  neonMetricsStatus: string;
+  largestOrganizations: Array<{
+    organizationId: string;
+    organizationName: string;
+    lifecycleStatus: string;
+    storageGb: number;
+    memberCount: number;
+  }>;
+}
+
 export function AdminPlatformAnalyticsPage() {
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'bi' | 'cost' | 'integrations' | 'jobs'>('bi');
+  const [tab, setTab] = useState<'bi' | 'cost' | 'monitor' | 'integrations' | 'jobs'>('bi');
   const [analytics, setAnalytics] = useState<PlatformAnalyticsDto | null>(null);
   const [costData, setCostData] = useState<CostToServePayload | null>(null);
+  const [monitorData, setMonitorData] = useState<PlatformMonitorPayload | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationConfigDto[]>([]);
   const [jobs, setJobs] = useState<PlatformJobDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,16 +72,18 @@ export function AdminPlatformAnalyticsPage() {
     setLoading(true);
     setError('');
     try {
-      const [anRes, intRes, jobRes, costRes] = await Promise.all([
+      const [anRes, intRes, jobRes, costRes, monRes] = await Promise.all([
         apiRequest<{ data: PlatformAnalyticsDto }>('/admin/analytics/platform'),
         apiRequest<{ data: IntegrationConfigDto[] }>('/admin/integrations'),
         apiRequest<{ data: PlatformJobDto[] }>('/admin/jobs/persistent'),
         apiRequest<{ data: CostToServePayload }>('/admin/cost-to-serve').catch(() => ({ data: null })),
+        apiRequest<{ data: PlatformMonitorPayload }>('/admin/platform-monitor').catch(() => ({ data: null })),
       ]);
       setAnalytics(anRes.data);
       setIntegrations(intRes.data);
       setJobs(jobRes.data);
       setCostData(costRes.data);
+      setMonitorData(monRes.data);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load platform intelligence');
     } finally {
@@ -112,6 +131,10 @@ export function AdminPlatformAnalyticsPage() {
         <button type="button" className={`quick-action-btn ${tab === 'cost' ? 'quick-action-btn-primary' : ''}`} onClick={() => setTab('cost')}>
           <Coins size={15} aria-hidden="true" />
           <span>Cost-to-Serve (P1)</span>
+        </button>
+        <button type="button" className={`quick-action-btn ${tab === 'monitor' ? 'quick-action-btn-primary' : ''}`} onClick={() => setTab('monitor')}>
+          <Activity size={15} aria-hidden="true" />
+          <span>Platform Monitor (P1)</span>
         </button>
         <button type="button" className={`quick-action-btn ${tab === 'integrations' ? 'quick-action-btn-primary' : ''}`} onClick={() => setTab('integrations')}>
           <Plug size={15} aria-hidden="true" />
@@ -259,6 +282,61 @@ export function AdminPlatformAnalyticsPage() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {tab === 'monitor' && monitorData && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.04rem' }}>Platform Monitor (Aggregates Only — Zero Member PII)</h2>
+              <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+                Neon API Metrics: <strong>{monitorData.neonMetricsStatus}</strong> · Looking and deleting are separate permissions.
+              </p>
+            </div>
+            <StatusChip tone={monitorData.neonMetricsStatus === 'configured' ? 'success' : 'neutral'} label={`Neon: ${monitorData.neonMetricsStatus}`} />
+          </div>
+          <div className="grid-4" style={{ marginBottom: 14 }}>
+            <div className="stat-card" style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+              <div className="stat-label">DB Size</div>
+              <div className="stat-value" style={{ fontSize: '1.25rem' }}>{formatBytes(monitorData.databaseSizeBytes)}</div>
+            </div>
+            <div className="stat-card" style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+              <div className="stat-label">Object Storage</div>
+              <div className="stat-value" style={{ fontSize: '1.25rem' }}>{formatBytes(monitorData.objectStorageBytes)}</div>
+              <div className="stat-meta">{monitorData.objectFileCount} file(s)</div>
+            </div>
+            <div className="stat-card" style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+              <div className="stat-label">Pending / Failed Jobs</div>
+              <div className="stat-value" style={{ fontSize: '1.25rem' }}>{monitorData.pendingOrFailedJobs}</div>
+            </div>
+            <div className="stat-card" style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+              <div className="stat-label">Closure Requests</div>
+              <div className="stat-value" style={{ fontSize: '1.25rem' }}>{monitorData.pendingClosureRequests}</div>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Organization</th>
+                  <th>Lifecycle</th>
+                  <th>Storage</th>
+                  <th>Members (count)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monitorData.largestOrganizations.map((org) => (
+                  <tr key={org.organizationId}>
+                    <td><strong>{org.organizationName}</strong></td>
+                    <td><StatusChip tone={org.lifecycleStatus === 'active' ? 'success' : 'warning'} label={org.lifecycleStatus} /></td>
+                    <td className="tabular-nums">{org.storageGb.toFixed(2)} GB</td>
+                    <td className="tabular-nums">{org.memberCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

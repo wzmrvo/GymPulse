@@ -29,6 +29,7 @@ import { LoginPage } from './pages/LoginPage';
 import { MembersPage } from './pages/MembersPage';
 import { MembershipsPage } from './pages/MembershipsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
+import { OnboardingWizardPage } from './pages/OnboardingWizardPage';
 import { OrganizationPage } from './pages/OrganizationPage';
 import { PublicGymDirectoryPage } from './pages/PublicGymDirectoryPage';
 import { PublicGymProfilePage } from './pages/PublicGymProfilePage';
@@ -89,6 +90,7 @@ function ProtectedRoutes() {
             <Route path="/organization" element={<OrganizationPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
             <Route path="/subscription" element={<SubscriptionPage />} />
+            <Route path="/onboarding" element={<OnboardingWizardPage />} />
             <Route path="/data-management" element={<DataManagementPage />} />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/staff" element={<StaffPage />} />

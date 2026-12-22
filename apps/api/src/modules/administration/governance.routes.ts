@@ -14,9 +14,11 @@ import { getConfig } from './config-engine.service.js';
 
 export const dataGovernanceRoutes = new Hono<AppEnv>();
 export const adminCostRoutes = new Hono<AppEnv>();
+export const adminPlatformMonitorRoutes = new Hono<AppEnv>();
 
 dataGovernanceRoutes.use('*', requireAuth, rejectClientTenantOverride);
 adminCostRoutes.use('*', requireAuth, requireAdminPermission('analytics.read'));
+adminPlatformMonitorRoutes.use('*', requireAuth, requireAdminPermission('analytics.read'));
 
 const reasonSchema = z.object({ reason: z.string().trim().min(5).max(400) }).strict();
 
@@ -496,4 +498,101 @@ adminCostRoutes.get('/', rateLimit('read', 60), async (c) => {
   });
 
   return c.json({ data: rows }, 200);
+});
+
+// ============================================================================
+// P1: Super Admin Platform Monitor (aggregates & metadata only — zero member PII)
+// & Explicit Organization Lifecycle Actions (Suspend / Archive / Restore)
+// ============================================================================
+adminPlatformMonitorRoutes.get('/', rateLimit('read', 60), async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+
+  const data = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+    const dbSize = await tx.query<{ bytes: string }>(`SELECT pg_database_size(current_database())::text AS bytes`);
+    const storageTotal = await tx.query<{ bytes: string; cnt: string }>(
+      `SELECT COALESCE(sum(size_bytes), 0)::text AS bytes, count(*)::text AS cnt
+         FROM stored_files WHERE deleted_at IS NULL`,
+    );
+    const largestOrgs = await tx.query<{ id: string; name: string; storage_bytes: string; member_count: string; lifecycle_status: string }>(
+      `SELECT o.id, o.name, o.lifecycle_status,
+              COALESCE((SELECT sum(sf.size_bytes) FROM stored_files sf WHERE sf.organization_id = o.id AND sf.deleted_at IS NULL), 0)::text AS storage_bytes,
+              COALESCE((SELECT count(*) FROM members m WHERE m.organization_id = o.id AND m.deleted_at IS NULL), 0)::text AS member_count
+         FROM organizations o
+        ORDER BY storage_bytes DESC, member_count DESC
+        LIMIT 10`,
+    );
+    const pendingJobs = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM platform_jobs WHERE status IN ('pending', 'failed')`,
+    );
+    const pendingClosures = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM organizations WHERE lifecycle_status = 'pending_deletion'`,
+    );
+
+    const hasNeonKey = Boolean(process.env.NEON_API_KEY);
+    return {
+      databaseSizeBytes: Number(dbSize.rows[0]?.bytes ?? '0'),
+      objectStorageBytes: Number(storageTotal.rows[0]?.bytes ?? '0'),
+      objectFileCount: Number(storageTotal.rows[0]?.cnt ?? '0'),
+      pendingOrFailedJobs: Number(pendingJobs.rows[0]?.cnt ?? '0'),
+      pendingClosureRequests: Number(pendingClosures.rows[0]?.cnt ?? '0'),
+      neonMetricsStatus: hasNeonKey ? 'configured' : 'not connected',
+      largestOrganizations: largestOrgs.rows.map((r) => ({
+        organizationId: r.id,
+        organizationName: r.name,
+        lifecycleStatus: r.lifecycle_status,
+        storageBytes: Number(r.storage_bytes),
+        storageGb: Math.round((Number(r.storage_bytes) / BYTES_PER_GB) * 100) / 100,
+        memberCount: Number(r.member_count),
+      })),
+    };
+  });
+
+  return c.json({ data }, 200);
+});
+
+const lifecycleSchema = z
+  .object({
+    action: z.enum(['suspend', 'archive', 'restore']),
+    reason: z.string().trim().min(10).max(400),
+  })
+  .strict();
+
+adminPlatformMonitorRoutes.post('/organizations/:id/lifecycle', requireAdminPermission('organizations.write'), requireCsrf, rateLimit('admin_write', 30), async (c) => {
+  const auth = c.get('auth');
+  const targetOrgId = c.req.param('id');
+  const input = lifecycleSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  const nextLifecycle =
+    input.action === 'suspend' ? 'suspended' : input.action === 'archive' ? 'archived' : 'active';
+  const nextStatus = input.action === 'restore' ? 'active' : input.action === 'archive' ? 'archived' : 'suspended';
+
+  await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE organizations
+          SET lifecycle_status = $2,
+              status = $3,
+              updated_at = now()
+        WHERE id = $1
+        RETURNING id`,
+      [targetOrgId, nextLifecycle, nextStatus],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Organization not found');
+    await writeAuditEvent(tx, {
+      organizationId: targetOrgId,
+      isPlatformEvent: true,
+      actorUserId: auth.userId,
+      actorRole: 'super_admin',
+      action: `super_admin.org_${input.action}`,
+      entityType: 'organization',
+      entityId: targetOrgId,
+      reason: input.reason,
+      afterJson: { lifecycleStatus: nextLifecycle, status: nextStatus, dataDeleted: false },
+      requestId,
+    });
+  });
+
+  return c.json({ data: { organizationId: targetOrgId, lifecycleStatus: nextLifecycle, dataDeleted: false } }, 200);
 });

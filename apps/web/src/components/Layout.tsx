@@ -258,6 +258,12 @@ export function Layout({ children }: { children: ReactNode }) {
               )}
 
               <div className="nav-section-label">Studio Setup</div>
+              {isManagerOrOwner && (
+                <NavLink to="/onboarding" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <Activity size={17} aria-hidden="true" />
+                  <span>Onboarding Wizard</span>
+                </NavLink>
+              )}
               <NavLink to="/branches" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <GitBranch size={17} aria-hidden="true" />
                 <span>Branches</span>

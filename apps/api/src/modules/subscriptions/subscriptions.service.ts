@@ -1,4 +1,5 @@
 import type {
+  ActiveMemberCandidate,
   ExtraBranchTier,
   OrganizationSubscriptionDto,
   PerExtraBranchGrowth,
@@ -8,7 +9,7 @@ import type {
   SubscriptionPlanDto,
   SubscriptionStatus,
 } from '@gympulse/shared';
-import { BYTES_PER_GB, bytesToGb } from '@gympulse/shared';
+import { BYTES_PER_GB, bytesToGb, summarizeActiveMembers } from '@gympulse/shared';
 import type { DbQueryClient } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
 import { getConfig } from '../administration/index.js';
@@ -260,6 +261,92 @@ export async function ensureOrgSubscription(
     [orgId, defaultPlan.id, trialEnds],
   );
   return ins.rows[0]!;
+}
+
+/**
+ * Shared v4.1 Active Member evaluation across an organization using the pure
+ * `@gympulse/shared` `summarizeActiveMembers()` function + configurable window.
+ */
+export async function evaluateOrgActiveMembers(tx: DbQueryClient, orgId: string) {
+  const policy = await getConfig<{ activeMemberWindowDays?: number }>(tx, 'subscriptions.policy', {
+    activeMemberWindowDays: 30,
+  });
+  const windowDays = Math.max(1, Number(policy.activeMemberWindowDays ?? 30));
+
+  const res = await tx.query<{
+    id: string;
+    gym_id: string;
+    full_name: string;
+    status: string;
+    deleted_at: Date | null;
+    has_valid_membership: boolean;
+    has_active_freeze: boolean;
+    is_day_pass_only: boolean;
+    last_valid_checkin_at: Date | null;
+  }>(
+    `SELECT m.id, m.gym_id, m.full_name, m.status::text, m.deleted_at,
+            EXISTS (
+              SELECT 1 FROM member_memberships mm
+              JOIN membership_plans mp ON mp.organization_id = mm.organization_id AND mp.id = mm.plan_id
+              WHERE mm.organization_id = m.organization_id
+                AND mm.member_id = m.id
+                AND mm.status = 'active'
+                AND mm.current_end_date >= CURRENT_DATE
+                AND mp.duration_type <> 'daily'
+            ) AS has_valid_membership,
+            EXISTS (
+              SELECT 1 FROM membership_freezes mf
+              JOIN member_memberships mmf ON mmf.organization_id = mf.organization_id AND mmf.id = mf.member_membership_id
+              WHERE mf.organization_id = m.organization_id
+                AND mmf.member_id = m.id
+                AND mf.status = 'active'
+                AND CURRENT_DATE BETWEEN mf.start_date AND mf.planned_end_date
+            ) AS has_active_freeze,
+            (
+              NOT EXISTS (
+                SELECT 1 FROM member_memberships mm2
+                JOIN membership_plans mp2 ON mp2.organization_id = mm2.organization_id AND mp2.id = mm2.plan_id
+                WHERE mm2.organization_id = m.organization_id
+                  AND mm2.member_id = m.id
+                  AND mp2.duration_type <> 'daily'
+              )
+              AND EXISTS (
+                SELECT 1 FROM member_memberships mm3
+                JOIN membership_plans mp3 ON mp3.organization_id = mm3.organization_id AND mp3.id = mm3.plan_id
+                WHERE mm3.organization_id = m.organization_id
+                  AND mm3.member_id = m.id
+                  AND mp3.duration_type = 'daily'
+              )
+            ) AS is_day_pass_only,
+            (
+              SELECT max(a.check_in_at) FROM attendance_sessions a
+              WHERE a.organization_id = m.organization_id
+                AND a.member_id = m.id
+                AND a.deleted_at IS NULL
+                AND a.is_test_record = false
+                AND a.status IN ('checked_in', 'checked_out')
+            ) AS last_valid_checkin_at
+       FROM members m
+      WHERE m.organization_id = $1`,
+    [orgId],
+  );
+
+  const candidates: ActiveMemberCandidate[] = res.rows.map((r) => ({
+    id: r.id,
+    gymId: r.gym_id,
+    fullName: r.full_name,
+    status: r.status,
+    deletedAt: r.deleted_at,
+    hasValidMembership: Boolean(r.has_valid_membership),
+    hasActiveFreeze: Boolean(r.has_active_freeze),
+    isDayPassOnly: Boolean(r.is_day_pass_only),
+    lastValidCheckInAt: r.last_valid_checkin_at,
+  }));
+
+  return {
+    windowDays,
+    ...summarizeActiveMembers(candidates, new Date(), { checkInWindowDays: windowDays }),
+  };
 }
 
 export async function getOrgSubscriptionAndEntitlements(

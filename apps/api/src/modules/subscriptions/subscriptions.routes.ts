@@ -29,6 +29,7 @@ import { requireAdminPermission, writeAuditEvent } from '../administration/index
 import { dismissBillingNudge, evaluateBillingNudges } from './billing-nudges.service.js';
 import { getSmsCreditBalance } from './sms-credits.service.js';
 import {
+  evaluateOrgActiveMembers,
   getOrgSubscriptionAndEntitlements,
   mapPlanRow,
   PLAN_SELECT_COLS,
@@ -477,6 +478,171 @@ subscriptionRoutes.get(
       };
     });
     return c.json({ data }, 200);
+  },
+);
+
+/**
+ * v4.1 Active Member Explain View: shows the exact rule that counted or excluded each member.
+ */
+subscriptionRoutes.get(
+  '/active-members-explain',
+  requireRoles('owner', 'branch_manager'),
+  rateLimit('read', 60),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const db = c.get('db');
+    const explain = await db.withTenantTx({ orgId, userId: auth.userId }, (tx) =>
+      evaluateOrgActiveMembers(tx, orgId),
+    );
+    return c.json({ data: explain }, 200);
+  },
+);
+
+/**
+ * v4.1 Self-Serve Cancel: schedules cancellation at end of current period -> falls back to read_only.
+ * Zero data deleted. No support ticket required.
+ */
+subscriptionRoutes.post(
+  '/cancel',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 15),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const body = z.object({ reason: z.string().trim().max(400).optional() }).parse(await c.req.json().catch(() => ({})));
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const updated = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const cur = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      await tx.query(
+        `UPDATE organization_subscriptions
+            SET cancel_at_period_end = true,
+                cancel_reason = $2,
+                cancelled_at = now(),
+                auto_renew = false,
+                updated_at = now()
+          WHERE id = $1`,
+        [cur.id, body.reason ?? null],
+      );
+      await recordSubscriptionHistory(tx, {
+        organizationId: orgId,
+        subscriptionId: cur.id,
+        eventType: 'self_serve_cancel_scheduled',
+        fromPlanCode: cur.plan.code,
+        toPlanCode: cur.plan.code,
+        fromStatus: cur.status,
+        toStatus: 'read_only',
+        billingPeriod: cur.billingPeriod,
+        branchCount: cur.selectedBranchCount,
+        reason: body.reason ?? 'Owner scheduled self-serve cancellation at period end',
+        actorUserId: auth.userId,
+      });
+      await writeAuditEvent(tx, {
+        organizationId: orgId,
+        actorUserId: auth.userId,
+        actorRole: auth.role,
+        action: 'subscription.self_serve_cancelled',
+        entityType: 'organization_subscription',
+        entityId: cur.id,
+        reason: body.reason ?? 'Period-end cancel; data preserved in read_only',
+        requestId,
+      });
+      return getOrgSubscriptionAndEntitlements(tx, orgId, true);
+    });
+
+    return c.json({ data: { subscription: updated, cancelAtPeriodEnd: true, fallbackStatus: 'read_only', dataPreserved: true } }, 200);
+  },
+);
+
+/**
+ * v4.1 Self-Serve Downgrade: schedules lower plan / fewer branches at renewal.
+ * Warns about overage; never deletes data or deactivates staff.
+ */
+subscriptionRoutes.post(
+  '/downgrade',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 15),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const input = z
+      .object({
+        targetPlanCode: z.string().trim().min(2).max(32),
+        targetBranchCount: z.number().int().min(1).max(25).default(1),
+        reason: z.string().trim().max(400).optional(),
+      })
+      .strict()
+      .parse(await c.req.json());
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const cur = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      const targetRes = await tx.query<PlanRow>(
+        `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE code = $1 AND status = 'active' LIMIT 1`,
+        [input.targetPlanCode],
+      );
+      if (!targetRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Target subscription plan not found');
+      const targetPlan = mapPlanRow(targetRes.rows[0]);
+      const effectiveAt = cur.currentPeriodEnd ? new Date(cur.currentPeriodEnd) : new Date(Date.now() + 30 * 86_400_000);
+
+      const warnings: string[] = [];
+      if (targetPlan.maxBranches !== null && cur.usage.branches.used > targetPlan.maxBranches) {
+        warnings.push(`Currently using ${cur.usage.branches.used} branches; ${targetPlan.name} allows ${targetPlan.maxBranches}. Existing branches stay intact but new branches will be blocked.`);
+      }
+      if (targetPlan.maxStaff !== null && cur.usage.staff.used > targetPlan.maxStaff) {
+        warnings.push(`Currently using ${cur.usage.staff.used} staff seats; ${targetPlan.name} includes ${targetPlan.maxStaff}. Existing staff stay active.`);
+      }
+
+      await tx.query(
+        `UPDATE organization_subscriptions
+            SET pending_plan_id = $2,
+                pending_plan_effective_at = $3,
+                pending_branch_count = $4,
+                updated_at = now()
+          WHERE id = $1`,
+        [cur.id, targetPlan.id, effectiveAt, input.targetBranchCount],
+      );
+      await recordSubscriptionHistory(tx, {
+        organizationId: orgId,
+        subscriptionId: cur.id,
+        eventType: 'self_serve_downgrade_scheduled',
+        fromPlanCode: cur.plan.code,
+        toPlanCode: targetPlan.code,
+        fromStatus: cur.status,
+        toStatus: cur.status,
+        billingPeriod: cur.billingPeriod,
+        branchCount: input.targetBranchCount,
+        reason: input.reason ?? `Owner scheduled downgrade to ${targetPlan.name} at renewal`,
+        actorUserId: auth.userId,
+      });
+      await writeAuditEvent(tx, {
+        organizationId: orgId,
+        actorUserId: auth.userId,
+        actorRole: auth.role,
+        action: 'subscription.self_serve_downgrade_scheduled',
+        entityType: 'organization_subscription',
+        entityId: cur.id,
+        reason: input.reason ?? 'Scheduled downgrade at renewal',
+        afterJson: { targetPlanCode: targetPlan.code, targetBranchCount: input.targetBranchCount, effectiveAt: effectiveAt.toISOString() },
+        requestId,
+      });
+
+      return {
+        pendingPlanCode: targetPlan.code,
+        pendingPlanName: targetPlan.name,
+        pendingBranchCount: input.targetBranchCount,
+        effectiveAt: effectiveAt.toISOString(),
+        warnings,
+        dataPreserved: true,
+      };
+    });
+
+    return c.json({ data: result }, 200);
   },
 );
 

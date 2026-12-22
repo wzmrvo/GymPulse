@@ -9,6 +9,7 @@ import { securityHeaders } from './middleware/security-headers.js';
 import {
   accessProfilesRoutes,
   adminCostRoutes,
+  adminPlatformMonitorRoutes,
   adminRoutes,
   auditRoutes,
   authRoutes,
@@ -23,12 +24,13 @@ import {
   analyticsRoutes,
   dashboardRoutes,
   helpRoutes,
+  onboardingRoutes,
 } from './modules/analytics/index.js';
-import { attendanceRoutes, kioskRoutes } from './modules/attendance/index.js';
+import { accessDecisionRoutes, attendanceRoutes, kioskRoutes } from './modules/attendance/index.js';
 import { branchesRoutes, branchRequestsRoutes } from './modules/branches/index.js';
 import { financeRoutes } from './modules/finance/index.js';
 import { adminGymRankRoutes, gymrankRoutes } from './modules/gymrank/index.js';
-import { filesRoutes, membersRoutes } from './modules/members/index.js';
+import { filesRoutes, memberImportRoutes, membersRoutes } from './modules/members/index.js';
 import { freezesRoutes, membershipsRoutes, plansRoutes } from './modules/memberships/index.js';
 import { notificationsRoutes } from './modules/notifications/index.js';
 import {
@@ -147,12 +149,15 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   v1.route('/admin', adminRoutes);
 
   // M2 Daily Operations
+  v1.route('/members/import', memberImportRoutes);
   v1.route('/members', membersRoutes);
   v1.route('/files', filesRoutes);
   v1.route('/plans', plansRoutes);
   v1.route('/memberships', membershipsRoutes);
   v1.route('/freezes', freezesRoutes);
   v1.route('/attendance', attendanceRoutes);
+  v1.route('/access', accessDecisionRoutes);
+  v1.route('/onboarding', onboardingRoutes);
 
   // M3 Money, Reminders & Minimal Owner Dashboard
   v1.route('/finance', financeRoutes);
@@ -173,6 +178,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   v1.route('/admin/gymrank', adminGymRankRoutes);
   v1.route('/admin/learning-guides', adminLearningRoutes);
   v1.route('/admin/cost-to-serve', adminCostRoutes);
+  v1.route('/admin/platform-monitor', adminPlatformMonitorRoutes);
   v1.route('/access-profiles', accessProfilesRoutes);
   v1.route('/data-governance', dataGovernanceRoutes);
   v1.route('/admin', controlPlaneRoutes);

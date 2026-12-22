@@ -38,6 +38,7 @@ All quotes are computed purely by `quote()` / `quoteForPlan()` using integer cen
 - **Per-Extra-Branch Growth:**
   - `multi_branch`: `+3` staff seats, `+5 GB` storage, `+0` SMS credits per branch beyond 2.
   - `enterprise`: `+4` staff seats, `+5 GB` storage, `+100` SMS credits per branch beyond 6.
+- **Active Member Definition (`packages/shared/src/active-member.ts`):** Counted if NOT deleted/archived AND holds a valid non-day-pass membership, OR a frozen membership inside its freeze window, OR a valid non-test check-in within `subscriptions.policy.activeMemberWindowDays` (default 30 days). Prospects, leads, day-pass-only visitors, expired, deleted, and archived members are excluded. Explain view available at `GET /api/v1/subscription/active-members-explain`.
 - **Active Member Soft Cap:** Never blocks check-ins, receipts, or existing member renewals. Uses warning (80%), grace (100%–110%), and upgrade prompt states.
 - **Report History:** `solo_gym` 3 mo, `multi_branch` 12 mo, `enterprise` 36 mo.
 - **Audit Log Retention:** `solo_gym` 0 days (security events retained regardless), `multi_branch` 30 days, `enterprise` 365 days.

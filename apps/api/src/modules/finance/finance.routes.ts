@@ -849,6 +849,65 @@ financeRoutes.delete('/payments/:id', requireRoles('owner', 'branch_manager', 's
   throw new AppError(
     403,
     'PAYMENT_DELETE_FORBIDDEN',
-    'Payment records cannot be deleted. Issue a refund or record a financial adjustment to preserve the audit trail.',
+    'Payment records cannot be deleted. Issue a refund or void the payment with a reason to preserve the audit trail.',
   );
+});
+
+/**
+ * Void a payment record while preserving the original row & audit trail (v4.1).
+ */
+financeRoutes.post('/payments/:id/void', requireRoles('owner', 'branch_manager'), requireCsrf, rateLimit('write', 30), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const paymentId = c.req.param('id');
+  const body = (await c.req.json()) as { reason?: unknown };
+  const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 5 || reason.length > 400) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Void reason must be between 5 and 400 characters.');
+  }
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  const dto = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const pRes = await tx.query<{ id: string; branch_id: string; status: string; amount_centavos: string }>(
+      `SELECT id, branch_id, status, amount_centavos FROM member_payments WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+      [orgId, paymentId],
+    );
+    const p = pRes.rows[0];
+    if (!p) throw new AppError(404, 'NOT_FOUND', 'Payment not found');
+    assertBranchScope(auth, p.branch_id);
+    if (p.status === 'voided') {
+      const full = await tx.query<PaymentRow>(`${PAYMENT_SELECT} WHERE p.organization_id = $1 AND p.id = $2`, [orgId, paymentId]);
+      return mapPayment(full.rows[0]!);
+    }
+
+    await tx.query(
+      `UPDATE member_payments
+          SET status = 'voided',
+              void_reason = $3,
+              voided_at = now(),
+              voided_by_user_id = $4
+        WHERE organization_id = $1 AND id = $2`,
+      [orgId, paymentId, reason, auth.userId],
+    );
+
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      branchId: p.branch_id,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'payment.voided',
+      entityType: 'member_payment',
+      entityId: paymentId,
+      reason,
+      beforeJson: { status: p.status, amountCentavos: Number(p.amount_centavos) },
+      afterJson: { status: 'voided', voidReason: reason },
+      requestId,
+    });
+
+    const full = await tx.query<PaymentRow>(`${PAYMENT_SELECT} WHERE p.organization_id = $1 AND p.id = $2`, [orgId, paymentId]);
+    return mapPayment(full.rows[0]!);
+  });
+
+  return c.json({ data: dto }, 200);
 });

@@ -1,6 +1,23 @@
-# GYMPULSE Changelog — Migrations `0011`–`0015`
+# GYMPULSE Changelog — Migrations `0011`–`0016`
 
 ## Branch `feat/subscription-v4`
+
+### Migration `0016_v41_onboarding_import_access.sql`
+- Added self-serve cancel columns on `organization_subscriptions`: `cancel_at_period_end`, `cancel_reason`, `cancelled_at`.
+- Added payment void audit columns on `member_payments`: `void_reason`, `voided_at`, `voided_by_user_id`.
+- Updated `platform_configs['subscriptions.policy']` with `activeMemberWindowDays: 30`, `reverseTrialEnabled: true`, `reverseTrialDays: 30`, `graceDays: 7`, `priceChangeNoticeDays: 60`.
+- Added **3 new FORCE-RLS tenant tables (38 → 41 total)**:
+  - `onboarding_progress`
+  - `member_import_jobs`
+  - `access_decisions`
+- **v4.1 Features Built:**
+  - Pure shared active-member evaluator (`packages/shared/src/active-member.ts`) + `GET /api/v1/subscription/active-members-explain`.
+  - Self-serve period-end cancel (`POST /api/v1/subscription/cancel`) & renewal downgrade (`POST /api/v1/subscription/downgrade`) with free CSV export offered first.
+  - Payment void endpoint (`POST /api/v1/finance/payments/:id/void`) preserving original row & audit trail.
+  - Onboarding Wizard (`/onboarding`, `GET /api/v1/onboarding/wizard`, `POST /api/v1/onboarding/wizard/step`).
+  - CSV Member Import (`/api/v1/members/import/*` with template, column mapping, dry-run validation, duplicate detection, downloadable error CSV, idempotent commit, soft-cap guard).
+  - P1 Hardware-independent Access Decision API (`POST /api/v1/access/decide`, `GET /api/v1/access/decisions`).
+  - P1 Platform Monitor (`GET /api/v1/admin/platform-monitor`, Neon `"not connected"` honesty) + explicit org lifecycle actions (`POST /api/v1/admin/platform-monitor/organizations/:id/lifecycle`).
 
 ### Migration `0015_subscription_v4_foundation.sql`
 - Extended `subscription_plans` with `extra_branch_tiers_json`, `per_extra_branch_json`, `included_storage_bytes`, `report_history_months`, `profile_limit`, `annual_months_free`, `price_version`.

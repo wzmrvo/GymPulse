@@ -20,11 +20,14 @@
 
 Respects per-org cooldown and monthly cap. Dismissals persist in `billing_nudges` (FORCE-RLS tenant table).
 
-## 3. Proration & Price Version Locking
+## 3. Proration, Self-Serve Cancel/Downgrade & Price Version Locking
 
 - `subscription_plans.price_version` increments automatically whenever Super Admin updates monthly price, annual price, or extra-branch tiers.
 - Annual subscriptions lock their pricing snapshot for 12 months (`price_locked_until`).
 - Mid-cycle upgrades compute credits via `calculateProratedUpgrade()`.
+- **Self-Serve Cancel (`POST /api/v1/subscription/cancel`):** No support ticket required. Schedules cancellation at end of current period, sets `cancel_at_period_end = true`, falls back to `read_only` with all data preserved. UI offers free CSV export first.
+- **Self-Serve Downgrade (`POST /api/v1/subscription/downgrade`):** Schedules lower plan / fewer branches at renewal via `pending_plan_id` / `pending_plan_effective_at`, returning overage warnings without deleting data or deactivating staff.
+- **Super Admin Lifecycle (`POST /api/v1/admin/platform-monitor/organizations/:id/lifecycle`):** Separate `suspend`, `archive`, and `restore` actions with required audit reason (≥10 chars); never deletes tenant data.
 
 ## 4. Open Decisions (`NEEDS_OWNER_DECISION` / `NEEDS_LEGAL_REVIEW`)
 

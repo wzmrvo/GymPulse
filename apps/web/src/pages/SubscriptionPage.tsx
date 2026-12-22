@@ -10,12 +10,14 @@ import {
 import {
   Check,
   CreditCard,
+  Download,
   LifeBuoy,
   Lock,
   MessageSquare,
   Send,
   ShieldCheck,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
@@ -57,6 +59,19 @@ export function SubscriptionPage() {
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
   const [nudges, setNudges] = useState<BillingNudgeDto[]>([]);
   const [smsEntries, setSmsEntries] = useState<Array<{ id: string; entryType: string; creditsDelta: number; notes: string | null; createdAt: string }>>([]);
+  const [explainOpen, setExplainOpen] = useState(false);
+  const [explainData, setExplainData] = useState<{
+    windowDays: number;
+    activeCount: number;
+    excludedCount: number;
+    byRule: Record<string, number>;
+    evaluations: Array<{ memberId: string; gymId?: string; fullName?: string; isActive: boolean; rule: string; explanation: string }>;
+  } | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [downgradePlan, setDowngradePlan] = useState('solo_gym');
+  const [downgradeBranches, setDowngradeBranches] = useState(1);
+  const [confirmDowngradeOpen, setConfirmDowngradeOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -195,6 +210,65 @@ export function SubscriptionPage() {
       setNudges((prev) => prev.filter((n) => n.id !== id));
     } catch {
       // non-fatal
+    }
+  };
+
+  const toggleExplain = async () => {
+    const next = !explainOpen;
+    setExplainOpen(next);
+    if (next && !explainData) {
+      try {
+        const res = await apiRequest<{ data: NonNullable<typeof explainData> }>('/subscription/active-members-explain');
+        setExplainData(res.data);
+      } catch (err) {
+        setError(err instanceof ApiClientError ? err.message : 'Unable to load active member breakdown');
+      }
+    }
+  };
+
+  const handleSelfServeCancel = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await apiRequest('/subscription/cancel', {
+        method: 'POST',
+        body: JSON.stringify({ reason: cancelReason.trim() || undefined }),
+      });
+      showToast('Cancellation scheduled at period end. Account falls back to read-only with all data preserved.', 'success');
+      setConfirmCancelOpen(false);
+      setCancelReason('');
+      await load();
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to schedule cancellation');
+      setConfirmCancelOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSelfServeDowngrade = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await apiRequest<{ data: { pendingPlanName: string; warnings: string[] } }>('/subscription/downgrade', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetPlanCode: downgradePlan,
+          targetBranchCount: downgradeBranches,
+          reason: 'Owner scheduled self-serve downgrade at renewal',
+        }),
+      });
+      const warnSuffix = res.data.warnings.length > 0 ? ` (${res.data.warnings.join(' ')})` : '';
+      showToast(`Downgrade to ${res.data.pendingPlanName} scheduled at renewal.${warnSuffix}`, 'success');
+      setConfirmDowngradeOpen(false);
+      await load();
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to schedule downgrade');
+      setConfirmDowngradeOpen(false);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -627,6 +701,112 @@ export function SubscriptionPage() {
               </div>
             </div>
           )}
+
+          {/* v4.1 Active Member Explain Breakdown */}
+          <div className="card" style={{ marginBottom: 18 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.04rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <Users size={17} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
+                  <span>Active Member Definition & Explain View</span>
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+                  Counted if valid membership, active freeze, or non-test check-in within configurable window (default 30 days). Prospects, day-pass-only, expired & archived are excluded.
+                </p>
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void toggleExplain()}>
+                {explainOpen ? 'Hide Breakdown' : 'Explain Count'}
+              </button>
+            </div>
+            {explainOpen && explainData && (
+              <div style={{ marginTop: 14 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                  <StatusChip tone="success" label={`${explainData.activeCount} active`} />
+                  <StatusChip tone="neutral" label={`${explainData.excludedCount} excluded`} />
+                  <StatusChip tone="info" label={`${explainData.windowDays}d check-in window`} />
+                </div>
+                {explainData.evaluations.length > 0 && (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Member</th>
+                          <th>Status</th>
+                          <th>Rule</th>
+                          <th>Explanation</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {explainData.evaluations.slice(0, 20).map((ev) => (
+                          <tr key={ev.memberId}>
+                            <td><strong>{ev.fullName ?? ev.gymId ?? ev.memberId}</strong></td>
+                            <td><StatusChip tone={ev.isActive ? 'success' : 'neutral'} label={ev.isActive ? 'Counted' : 'Excluded'} /></td>
+                            <td><code>{ev.rule}</code></td>
+                            <td style={{ fontSize: '0.8rem', color: 'var(--slate-600)' }}>{ev.explanation}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* v4.1 Self-Serve Downgrade & Cancel (offers free export first!) */}
+          {isOwner && (
+            <div className="card" style={{ marginBottom: 18 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1.04rem' }}>Self-Serve Downgrade or Cancel</h2>
+                  <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+                    No support ticket required. Cancelling ends at period close and moves to <strong>read-only</strong> with all data preserved.
+                  </p>
+                </div>
+                <a
+                  href="/api/v1/analytics/export?type=summary"
+                  className="btn btn-secondary btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Download size={14} aria-hidden="true" /> Free Data Export (CSV)
+                </a>
+              </div>
+              <div className="grid-2" style={{ gap: 14 }}>
+                <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 6 }}>Schedule Downgrade at Renewal</div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>
+                    <div className="field" style={{ flex: 1, minWidth: 130 }}>
+                      <label htmlFor="dg-plan">Target Plan</label>
+                      <select id="dg-plan" value={downgradePlan} onChange={(e) => setDowngradePlan(e.target.value)}>
+                        {plans.map((pl) => (
+                          <option key={pl.id} value={pl.code}>{pl.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field" style={{ width: 90 }}>
+                      <label htmlFor="dg-br">Branches</label>
+                      <input id="dg-br" type="number" min={1} max={25} value={downgradeBranches} onChange={(e) => setDowngradeBranches(Math.max(1, Number(e.target.value) || 1))} />
+                    </div>
+                    <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirmDowngradeOpen(true)}>
+                      Schedule Downgrade
+                    </button>
+                  </div>
+                </div>
+                <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 6, color: 'var(--status-danger-ink)' }}>Cancel at Period End</div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'end' }}>
+                    <div className="field" style={{ flex: 1, minWidth: 160 }}>
+                      <label htmlFor="cn-reason">Reason (optional)</label>
+                      <input id="cn-reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Seasonal pause, switching tools..." />
+                    </div>
+                    <button type="button" className="btn btn-danger" disabled={busy} onClick={() => setConfirmCancelOpen(true)}>
+                      Cancel Plan
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -731,6 +911,27 @@ export function SubscriptionPage() {
         busy={busy}
         onConfirm={() => void executeTicket()}
         onCancel={() => setConfirmTicketOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        title="Cancel subscription at period end?"
+        description="Your free CSV export is available above before confirming. At period end your workspace becomes read-only with all member and financial data preserved."
+        confirmLabel="Confirm Period-End Cancel"
+        danger
+        busy={busy}
+        onConfirm={() => void handleSelfServeCancel()}
+        onCancel={() => setConfirmCancelOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmDowngradeOpen}
+        title="Schedule downgrade at renewal?"
+        description={`Schedule switch to ${downgradePlan} (${downgradeBranches} branch(es)) at next renewal. No files or staff will be deleted.`}
+        confirmLabel="Schedule Downgrade"
+        busy={busy}
+        onConfirm={() => void handleSelfServeDowngrade()}
+        onCancel={() => setConfirmDowngradeOpen(false)}
       />
     </div>
   );
