@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   QrCode,
@@ -24,6 +25,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Sun,
   Tags,
   Trophy,
   UserCog,
@@ -35,6 +37,7 @@ import {
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { apiRequest } from '../lib/api';
 import { loadOfflineQueue } from '../lib/offline-queue';
 import { BrandLogo } from './BrandLogo';
@@ -43,6 +46,7 @@ import { VerifiedCheck } from './PlanBadge';
 
 export function Layout({ children }: { children: ReactNode }) {
   const { auth, logout, selectedBranchId, setSelectedBranchId } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -465,6 +469,17 @@ export function Layout({ children }: { children: ReactNode }) {
                 <span>Live</span>
               </span>
             )}
+
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-pressed={theme === 'dark'}
+            >
+              {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+            </button>
           </div>
         </header>
 
@@ -472,9 +487,9 @@ export function Layout({ children }: { children: ReactNode }) {
           <div
             role="status"
             style={{
-              background: subBannerStatus.status === 'pending_payment' ? '#fef3c7' : '#eff6ff',
-              borderBottom: `1px solid ${subBannerStatus.status === 'pending_payment' ? '#fde68a' : '#bfdbfe'}`,
-              color: subBannerStatus.status === 'pending_payment' ? '#92400e' : '#1e40af',
+              background: subBannerStatus.status === 'pending_payment' ? 'var(--status-warning-bg)' : 'var(--status-info-bg)',
+              borderBottom: `1px solid ${subBannerStatus.status === 'pending_payment' ? 'var(--status-warning-border)' : 'var(--status-info-border)'}`,
+              color: subBannerStatus.status === 'pending_payment' ? 'var(--status-warning-ink)' : 'var(--status-info-ink)',
               padding: '8px 20px',
               fontSize: '0.84rem',
               display: 'flex',

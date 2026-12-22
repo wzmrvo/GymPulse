@@ -249,7 +249,10 @@ table td {
 }
 
 .sidebar {
-  background: var(--ink-950);
+  background:
+    radial-gradient(circle at 12% 4%, rgba(0, 216, 255, 0.14), transparent 36%),
+    radial-gradient(circle at 95% 96%, rgba(0, 102, 255, 0.2), transparent 42%),
+    linear-gradient(180deg, #0b1430 0%, #0f1f44 50%, #080f22 100%);
   color: #f8fafc;
   padding: 18px 12px;
   display: flex;
@@ -260,7 +263,7 @@ table td {
   height: 100vh;
   overflow-y: auto;
   overflow-x: hidden;
-  border-right: 1px solid rgba(148, 163, 184, 0.12);
+  border-right: 1px solid rgba(148, 163, 184, 0.14);
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
 }
@@ -321,6 +324,10 @@ table td {
 
 .sidebar.sidebar-admin {
   border-top: 3px solid var(--pulse-500);
+  background:
+    radial-gradient(circle at 12% 2%, rgba(255, 90, 78, 0.14), transparent 34%),
+    radial-gradient(circle at 92% 96%, rgba(30, 58, 138, 0.22), transparent 42%),
+    linear-gradient(180deg, #0d1324 0%, #111b33 52%, #080d1a 100%);
 }
 
 .sidebar-backdrop {
@@ -2114,7 +2121,7 @@ code {
   position: relative;
   height: 100%;
   min-height: 260px;
-  background: var(--ink-950);
+  background: #0b132b;
 }
 
 .pricing-hero-media img {
@@ -3151,7 +3158,7 @@ code {
 }
 
 .studio-preview-sidebar {
-  background: var(--ink-950);
+  background: linear-gradient(180deg, #0b1430 0%, #0f1f44 55%, #080f22 100%);
   color: #f8fafc;
   padding: 16px 12px;
   display: flex;
@@ -3277,9 +3284,9 @@ code {
   margin-bottom: 18px;
   color: #ffffff;
   background:
-    linear-gradient(125deg, rgba(11, 19, 43, 0.94) 0%, rgba(15, 33, 64, 0.86) 60%, rgba(0, 102, 255, 0.32) 100%),
-    url('/images/id-card-bg.jpg') center / cover no-repeat;
-  border: 1px solid rgba(0, 216, 255, 0.2);
+    linear-gradient(110deg, rgba(11, 19, 43, 0.96) 0%, rgba(11, 19, 43, 0.82) 52%, rgba(11, 19, 43, 0.45) 100%),
+    url('/images/dashboard-hero-bg.jpg') right center / cover no-repeat;
+  border: 1px solid rgba(0, 216, 255, 0.24);
   box-shadow: 0 18px 38px -20px rgba(11, 19, 43, 0.55);
   overflow: hidden;
 }
@@ -3410,9 +3417,9 @@ code {
   margin-bottom: 18px;
   color: #ffffff;
   background:
-    linear-gradient(135deg, rgba(11, 19, 43, 0.92) 0%, rgba(15, 33, 64, 0.8) 55%, rgba(11, 19, 43, 0.9) 100%),
-    url('/images/gym-hero-cover.jpg') center / cover no-repeat;
-  border: 1px solid rgba(0, 216, 255, 0.22);
+    linear-gradient(120deg, rgba(8, 14, 28, 0.92) 0%, rgba(11, 19, 43, 0.72) 54%, rgba(8, 14, 28, 0.62) 100%),
+    url('/images/gymrank-arena-bg.jpg') center 58% / cover no-repeat;
+  border: 1px solid rgba(0, 216, 255, 0.26);
   box-shadow: 0 22px 44px -22px rgba(11, 19, 43, 0.65);
   overflow: hidden;
 }
@@ -3675,6 +3682,298 @@ code {
   .gymrank-metric-bar {
     display: none;
   }
+}
+
+/* ============================================================================
+   Theme Toggle Button & Global Dark Mode System ([data-theme="dark"])
+   ============================================================================ */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--slate-700);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+.theme-toggle-btn:hover {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+  color: var(--ink-950);
+}
+
+.theme-toggle-btn:active {
+  transform: scale(0.95);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink-950: #f1f5f9;
+  --ink-900: #e2e8f0;
+  --slate-700: #cbd5e1;
+  --slate-600: #94a3b8;
+  --slate-500: #94a3b8;
+  --slate-400: #64748b;
+  --bg-page: #070d19;
+  --surface: #0e1729;
+  --surface-muted: #162238;
+  --surface-subtle: #111c31;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+
+  --primary-50: rgba(0, 102, 255, 0.16);
+  --primary-100: rgba(0, 102, 255, 0.28);
+
+  --pulse-100: rgba(255, 90, 78, 0.16);
+
+  --status-success-ink: #6ee7b7;
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-border: rgba(16, 185, 129, 0.3);
+  --status-warning-ink: #fcd34d;
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-warning-border: rgba(245, 158, 11, 0.3);
+  --status-danger-ink: #fca5a5;
+  --status-danger-bg: rgba(239, 68, 68, 0.14);
+  --status-danger-border: rgba(239, 68, 68, 0.3);
+  --status-info-ink: #93c5fd;
+  --status-info-bg: rgba(59, 130, 246, 0.15);
+  --status-info-border: rgba(59, 130, 246, 0.32);
+  --status-neutral-ink: #cbd5e1;
+  --status-neutral-bg: rgba(148, 163, 184, 0.14);
+  --status-neutral-border: rgba(148, 163, 184, 0.24);
+
+  --info-tint: rgba(0, 102, 255, 0.12);
+  --success-tint: rgba(16, 185, 129, 0.1);
+
+  --shadow-card:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 4px 14px -4px rgba(0, 0, 0, 0.35),
+    0 0 0 1px rgba(148, 163, 184, 0.08);
+  --shadow-card-hover:
+    0 4px 10px rgba(0, 0, 0, 0.38),
+    0 12px 26px -6px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(0, 216, 255, 0.22);
+  --shadow-modal:
+    0 24px 56px -12px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(148, 163, 184, 0.14);
+  --shadow-toast:
+    0 12px 30px -6px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(148, 163, 184, 0.16);
+}
+
+:root[data-theme='dark'] body {
+  background: var(--bg-page);
+  color: var(--ink-900);
+}
+
+:root[data-theme='dark'] a {
+  color: #60a5fa;
+}
+
+:root[data-theme='dark'] a:hover {
+  color: #93c5fd;
+}
+
+:root[data-theme='dark'] .topbar {
+  background: rgba(14, 23, 41, 0.92);
+  border-bottom-color: var(--border);
+  backdrop-filter: blur(10px);
+}
+
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .modal-card,
+:root[data-theme='dark'] .toast-item,
+:root[data-theme='dark'] .auth-card {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--ink-900);
+}
+
+:root[data-theme='dark'] input,
+:root[data-theme='dark'] select,
+:root[data-theme='dark'] textarea,
+:root[data-theme='dark'] .branch-select,
+:root[data-theme='dark'] .topbar-search input {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--ink-950);
+}
+
+:root[data-theme='dark'] input::placeholder,
+:root[data-theme='dark'] textarea::placeholder {
+  color: #64748b;
+}
+
+:root[data-theme='dark'] table th {
+  background: var(--surface-subtle);
+  color: var(--slate-700);
+  border-bottom-color: var(--border);
+}
+
+:root[data-theme='dark'] table td {
+  border-bottom-color: var(--border);
+  color: var(--ink-900);
+}
+
+:root[data-theme='dark'] table tbody tr:hover {
+  background: var(--surface-subtle);
+}
+
+:root[data-theme='dark'] code {
+  background: rgba(148, 163, 184, 0.14);
+  color: #7ee8fa;
+}
+
+:root[data-theme='dark'] .btn-secondary {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--ink-950);
+}
+
+:root[data-theme='dark'] .btn-secondary:hover:not(:disabled) {
+  background: var(--surface-muted);
+  border-color: rgba(148, 163, 184, 0.4);
+}
+
+:root[data-theme='dark'] .segmented-control {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+:root[data-theme='dark'] .segmented-btn {
+  color: var(--slate-700);
+}
+
+:root[data-theme='dark'] .segmented-btn.is-active {
+  background: var(--surface-muted);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .filter-chip {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+  color: var(--slate-700);
+}
+
+:root[data-theme='dark'] .filter-chip.active {
+  background: var(--primary-700);
+  border-color: var(--primary-700);
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .gymrank-podium-card.is-gold {
+  background: linear-gradient(180deg, rgba(212, 175, 55, 0.14) 0%, var(--surface) 44%);
+}
+
+:root[data-theme='dark'] .gymrank-podium-card.is-silver,
+:root[data-theme='dark'] .gymrank-podium-card.is-bronze,
+:root[data-theme='dark'] .gymrank-spotlight,
+:root[data-theme='dark'] .gymrank-table-card {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+:root[data-theme='dark'] .gymrank-medal.rank-1 {
+  background: rgba(212, 175, 55, 0.2);
+  color: #fde68a;
+  border-color: rgba(212, 175, 55, 0.45);
+}
+
+:root[data-theme='dark'] .gymrank-medal.rank-2 {
+  background: rgba(148, 163, 184, 0.18);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+:root[data-theme='dark'] .gymrank-medal.rank-3 {
+  background: rgba(180, 83, 9, 0.24);
+  color: #fdba74;
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+:root[data-theme='dark'] .gymrank-row.is-current {
+  background: rgba(0, 102, 255, 0.14);
+}
+
+:root[data-theme='dark'] .gymrank-metric-col.is-active .gymrank-metric-val {
+  color: var(--cyan-500);
+}
+
+:root[data-theme='dark'] .gymrank-metric-bar > span {
+  background: linear-gradient(90deg, var(--primary-700) 0%, var(--cyan-500) 100%);
+}
+
+:root[data-theme='dark'] .dash-rank-badge {
+  background: linear-gradient(145deg, #0b132b 0%, #162b54 100%);
+  color: var(--cyan-500);
+}
+
+:root[data-theme='dark'] .studio-action-btn-primary {
+  background: var(--cyan-500);
+  color: #0b132b;
+  border-color: var(--cyan-500);
+}
+
+:root[data-theme='dark'] .auth-panel,
+:root[data-theme='dark'] .auth-divider span,
+:root[data-theme='dark'] .auth-secondary-action {
+  background: var(--surface);
+  color: var(--ink-950);
+}
+
+:root[data-theme='dark'] .auth-btn-primary {
+  background: var(--primary-700);
+  border-color: var(--primary-700);
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .auth-btn-primary:hover:not(:disabled) {
+  background: var(--primary-800);
+  border-color: var(--primary-800);
+}
+
+:root[data-theme='dark'] .auth-step.is-active .auth-step-num {
+  background: var(--primary-700);
+  border-color: var(--primary-700);
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .mobile-bottom-nav {
+  background: rgba(14, 23, 41, 0.96);
+  border-top-color: var(--border);
+}
+
+:root[data-theme='dark'] .plan-card,
+:root[data-theme='dark'] .pricing-hero-card {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+:root[data-theme='dark'] .id-card-preview {
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .id-card-preview code {
+  background: rgba(0, 216, 255, 0.14);
+  color: #7ee8fa;
+}
+
+:root[data-theme='dark'] .theme-toggle-btn {
+  background: var(--surface-subtle);
+  color: #fcd34d;
+  border-color: var(--border-strong);
+}
+
+:root[data-theme='dark'] .theme-toggle-btn:hover {
+  background: var(--surface-muted);
+  color: #fde68a;
 }
 
 /* ============================================================================
