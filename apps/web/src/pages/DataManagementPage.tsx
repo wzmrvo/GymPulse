@@ -321,7 +321,7 @@ export function DataManagementPage() {
             />
           </div>
 
-          {st.byCategory.length > 0 ? (
+          {(st.byCategory ?? []).length > 0 ? (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -332,7 +332,7 @@ export function DataManagementPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {st.byCategory.map((row) => (
+                  {(st.byCategory ?? []).map((row) => (
                     <tr key={row.category}>
                       <td><code>{row.category}</code></td>
                       <td>{row.fileCount}</td>
@@ -546,12 +546,12 @@ export function DataManagementPage() {
               Log Erasure Request
             </button>
           </div>
-          {overview && overview.erasureRequests.length > 0 && (
+          {(overview?.erasureRequests ?? []).length > 0 && (
             <div style={{ marginTop: 14, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
               <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--slate-600)', marginBottom: 6 }}>
-                Recent Requests ({overview.erasureRequests.length})
+                Recent Requests ({(overview?.erasureRequests ?? []).length})
               </div>
-              {overview.erasureRequests.slice(0, 5).map((r) => (
+              {(overview?.erasureRequests ?? []).slice(0, 5).map((r) => (
                 <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', padding: '4px 0' }}>
                   <span>{r.requestedByName}</span>
                   <StatusChip tone="neutral" label={r.status} />

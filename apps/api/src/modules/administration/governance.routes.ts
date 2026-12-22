@@ -94,13 +94,31 @@ dataGovernanceRoutes.get('/overview', requireRoles('owner', 'branch_manager'), r
           gb: bytesToGb(Number(r.bytes)),
           count: Number(r.cnt),
         })),
+        byCategory: byType.rows.map((r) => ({
+          category: r.entity_type,
+          bytes: Number(r.bytes),
+          fileCount: Number(r.cnt),
+        })),
       },
       deletedItemsCount: {
         members: Number(delMembers.rows[0]?.cnt ?? '0'),
         files: Number(delFiles.rows[0]?.cnt ?? '0'),
         attendance: Number(delAttendance.rows[0]?.cnt ?? '0'),
       },
-      erasureRequests: erasures.rows,
+      deletedCounts: {
+        members: Number(delMembers.rows[0]?.cnt ?? '0'),
+        files: Number(delFiles.rows[0]?.cnt ?? '0'),
+        attendance: Number(delAttendance.rows[0]?.cnt ?? '0'),
+      },
+      erasureRequests: erasures.rows.map((r) => ({
+        id: r.id,
+        memberId: r.member_id,
+        requestedByName: r.requested_by_name,
+        reason: r.reason,
+        status: r.status,
+        operationId: r.operation_id,
+        requestedAt: r.requested_at ? new Date(r.requested_at).toISOString() : null,
+      })),
       legalNote: 'NEEDS_LEGAL_REVIEW: Data retention and erasure timelines require formal legal counsel sign-off.',
     };
   });
