@@ -170,6 +170,18 @@ async function main() {
           IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gymrank_get_plan_badges') THEN
             GRANT EXECUTE ON FUNCTION gymrank_get_plan_badges() TO gympulse_app;
           END IF;
+          IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'sms_credit_ledger') THEN
+            GRANT SELECT, INSERT, UPDATE ON
+              sms_credit_ledger,
+              billing_nudges,
+              staff_access_profiles,
+              member_erasure_requests,
+              org_usage_events,
+              org_usage_monthly_rollup
+            TO gympulse_app;
+            GRANT DELETE ON staff_access_profiles TO gympulse_app;
+            GRANT USAGE, SELECT ON SEQUENCE saas_invoice_seq, saas_receipt_seq TO gympulse_app;
+          END IF;
           IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'subscription_plans') THEN
             GRANT DELETE ON subscription_plans TO gympulse_app;
           END IF;

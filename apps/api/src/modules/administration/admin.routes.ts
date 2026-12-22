@@ -69,6 +69,12 @@ const TENANT_TABLES = [
   'organization_brand_affiliations',
   'verification_applications',
   'subscription_history',
+  'sms_credit_ledger',
+  'billing_nudges',
+  'staff_access_profiles',
+  'member_erasure_requests',
+  'org_usage_events',
+  'org_usage_monthly_rollup',
 ] as const;
 
 function extractIpAddress(headerValue: string | undefined): string | null {
