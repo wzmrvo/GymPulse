@@ -180,7 +180,7 @@ export function DataManagementPage() {
     setBusy(true);
     setError('');
     try {
-      await apiRequest(`/data-governance/members/${anonTarget.id}/permanent-anonymize`, {
+      await apiRequest(`/data-governance/members/${anonTarget.id}/anonymize-permanent`, {
         method: 'POST',
         body: JSON.stringify({
           confirmation: 'DELETE',

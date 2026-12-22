@@ -335,7 +335,8 @@ describe.skipIf(!hasDbEnv)('M6 Super Admin Control Plane Suite', () => {
     expect(anDenied.status).toBe(403);
     expect(((await anDenied.json()) as { error: { code: string } }).error.code).toBe('FEATURE_NOT_ENTITLED');
 
-    // Member 1 succeeds; Member 2 blocked with 403 QUOTA_EXCEEDED
+    // v4 soft member cap: Member 1 & Member 2 both succeed (never hard-blocks check-in/members),
+    // and subscription usage surfaces memberAlertLevel = 'over' | 'grace'.
     const m1 = await app.request('/api/v1/members', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: tenantCookie, 'X-CSRF-Token': tenantCsrf },
@@ -348,8 +349,18 @@ describe.skipIf(!hasDbEnv)('M6 Super Admin Control Plane Suite', () => {
       headers: { 'Content-Type': 'application/json', Cookie: tenantCookie, 'X-CSRF-Token': tenantCsrf },
       body: JSON.stringify({ fullName: 'Member Two', homeBranchId: branchId }),
     });
-    expect(m2.status).toBe(403);
-    expect(((await m2.json()) as { error: { code: string } }).error.code).toBe('QUOTA_EXCEEDED');
+    expect(m2.status).toBe(201);
+
+    const subAfter = await app.request('/api/v1/subscription', {
+      headers: { Cookie: tenantCookie },
+    });
+    expect(subAfter.status).toBe(200);
+    const alertLevel = (
+      (await subAfter.json()) as {
+        data: { subscription: { usage: { memberAlertLevel?: string } } };
+      }
+    ).data.subscription.usage.memberAlertLevel;
+    expect(['grace', 'over']).toContain(alertLevel);
   });
 
   it('legal holds & deletion safeguards: hold blocks safe_temp, release allows typed+reauth execution', async () => {

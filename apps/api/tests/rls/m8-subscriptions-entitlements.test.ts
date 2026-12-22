@@ -109,7 +109,7 @@ describe.skipIf(!hasDbEnv)('M8 Three-Tier Subscriptions, Provisioning & Entitlem
     expect(body.data.plans.every((p) => p.pricingStatus === 'provisional')).toBe(true);
     expect(body.data.plans[0]?.monthlyPriceCentavos).toBe(129_000);
     expect(body.data.plans[0]?.annualPriceCentavos).toBe(1_290_000);
-    const smsAddon = body.data.addons.find((a) => a.code === 'sms_pack_500');
+    const smsAddon = body.data.addons.find((a) => a.code === 'sms_500');
     expect(smsAddon?.annualDiscountEligible).toBe(false);
   });
 

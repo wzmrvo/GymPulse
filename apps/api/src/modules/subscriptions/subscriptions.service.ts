@@ -327,10 +327,8 @@ export async function getOrgSubscriptionAndEntitlements(
     overrideQuotas.maxBranches !== undefined
       ? overrideQuotas.maxBranches
       : plan.maxBranches !== null
-        ? plan.maxBranches
-        : plan.code === 'multi_branch' || sub.status !== 'trialing' || sub.selected_branch_count > 1
-          ? selectedBranches
-          : null;
+        ? Math.min(Math.max(selectedBranches, plan.includedBranches), plan.maxBranches)
+        : Math.max(selectedBranches, plan.includedBranches);
   const baseStaff =
     overrideQuotas.maxStaff !== undefined
       ? overrideQuotas.maxStaff
@@ -396,7 +394,8 @@ export async function getOrgSubscriptionAndEntitlements(
   });
   const monthlySmsAllowance =
     (plan.smsMonthlyAllowance ?? 0) + extraBranches * (growth.smsCredits ?? 0);
-  const isTrial = sub.status === 'trialing' || sub.status === 'preview';
+  const isTrial =
+    sub.status === 'trialing' || sub.status === 'preview' || sub.status === 'pending_payment';
   const smsBalance = await ensureMonthlySmsGrant(tx, {
     orgId,
     monthlyAllowance: monthlySmsAllowance,
