@@ -19,9 +19,9 @@ interface AuthSplitLayoutProps {
 }
 
 const FEATURES = [
-  { icon: ShieldCheck, label: 'Tenant-Isolated (FORCE RLS)' },
-  { icon: QrCode, label: 'QR Check-In & Digital ID' },
-  { icon: Activity, label: 'Audit Trail & Live Insights' },
+  { icon: ShieldCheck, label: 'Your Business Data Stays Private' },
+  { icon: QrCode, label: 'Quick Check-In & Digital Member IDs' },
+  { icon: Activity, label: "Know What's Happening in Your Gym" },
 ];
 
 /**
@@ -29,7 +29,7 @@ const FEATURES = [
  * left panel + crisp white form panel on the right; stacks cleanly on mobile).
  */
 export function AuthSplitLayout({
-  heroEyebrow = 'MULTI-TENANT GYM PLATFORM',
+  heroEyebrow = 'GYM MANAGEMENT PLATFORM',
   heroTitleWhite,
   heroTitleAccent,
   heroSubtitle,
@@ -40,7 +40,7 @@ export function AuthSplitLayout({
   formTitle,
   formSubtitle,
   maxWidth = 440,
-  trustText = 'Tenant-isolated sessions · PostgreSQL FORCE RLS',
+  trustText = 'Private, protected workspace for your gym',
   children,
 }: AuthSplitLayoutProps) {
   return (
@@ -79,7 +79,7 @@ export function AuthSplitLayout({
                 </div>
                 <div className="auth-preview-footer">
                   <span className="auth-preview-dot" />
-                  <span>RLS_ISOLATED</span>
+                  <span>Private Data</span>
                 </div>
                 <div className="auth-preview-seal">
                   <Lock size={16} strokeWidth={2.3} />
@@ -103,7 +103,7 @@ export function AuthSplitLayout({
           <div className="auth-hero-meta">
             <span>One organization per business</span>
             <span aria-hidden="true">·</span>
-            <span>Multi-branch ready</span>
+            <span>Built for growing gyms</span>
           </div>
         </div>
       </aside>

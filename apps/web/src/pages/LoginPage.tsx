@@ -33,7 +33,7 @@ export function LoginPage() {
     <AuthSplitLayout
       heroTitleWhite="Your gym operations."
       heroTitleAccent="Controlled at every step."
-      heroSubtitle="One trusted workspace to manage members, QR attendance, finance, multi-branch teams, and platform governance."
+      heroSubtitle="One trusted workspace to manage members, attendance, payments, teams, and multiple branches."
       topLeft={
         <Link to="/pricing" className="auth-top-link">
           <ArrowLeft size={14} aria-hidden="true" />

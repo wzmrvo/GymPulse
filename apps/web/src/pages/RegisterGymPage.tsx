@@ -123,10 +123,10 @@ export function RegisterGymPage() {
       formSubtitle={
         step === 1
           ? 'This login manages your gym organization, staff permissions, and billing.'
-          : 'Creates your isolated tenant workspace and primary branch. No card required.'
+          : 'Set up your private gym workspace and main branch. No card required.'
       }
       maxWidth={476}
-      trustText="Strict single-org isolation · Free trial preview"
+      trustText="Your business data stays private · Free trial preview"
     >
       {/* Crisp 2-step indicator */}
       <ol className="auth-steps" aria-label="Registration steps">

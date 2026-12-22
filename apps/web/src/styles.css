@@ -1520,10 +1520,12 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding-right: 52px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.63rem;
   letter-spacing: 0.04em;
   color: #94a3b8;
+  white-space: nowrap;
 }
 
 .auth-preview-dot {
