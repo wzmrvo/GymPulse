@@ -1,6 +1,7 @@
 import {
-  calculateSubscriptionQuote,
   formatCentavos,
+  formatStorageGb,
+  type BillingNudgeDto,
   type OrganizationSubscriptionDto,
   type SubscriptionAddonDto,
   type SubscriptionPlanDto,
@@ -11,8 +12,11 @@ import {
   CreditCard,
   LifeBuoy,
   Lock,
+  MessageSquare,
   Send,
   ShieldCheck,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -21,6 +25,7 @@ import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../components
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { ApiClientError, apiRequest } from '../lib/api';
+import { getPlanQuote, storageLimitBytesOf } from '../lib/plan-quote';
 
 const PLAN_HIGHLIGHTS: Record<string, string[]> = {
   solo_gym: [
@@ -50,6 +55,8 @@ export function SubscriptionPage() {
   const [plans, setPlans] = useState<SubscriptionPlanDto[]>([]);
   const [addons, setAddons] = useState<SubscriptionAddonDto[]>([]);
   const [tickets, setTickets] = useState<SupportTicketDto[]>([]);
+  const [nudges, setNudges] = useState<BillingNudgeDto[]>([]);
+  const [smsEntries, setSmsEntries] = useState<Array<{ id: string; entryType: string; creditsDelta: number; notes: string | null; createdAt: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -73,7 +80,7 @@ export function SubscriptionPage() {
     setLoading(true);
     setError('');
     try {
-      const [subRes, tRes] = await Promise.all([
+      const [subRes, tRes, nudgesRes, smsRes] = await Promise.all([
         apiRequest<{
           data: {
             subscription: OrganizationSubscriptionDto;
@@ -82,6 +89,8 @@ export function SubscriptionPage() {
           };
         }>('/subscription'),
         apiRequest<{ data: SupportTicketDto[] }>('/support/tickets'),
+        apiRequest<{ data: BillingNudgeDto[] }>('/subscription/nudges').catch(() => ({ data: [] as BillingNudgeDto[] })),
+        apiRequest<{ data: { balance: number; entries: Array<{ id: string; entryType: string; creditsDelta: number; notes: string | null; createdAt: string }> } }>('/subscription/sms-credits').catch(() => ({ data: { balance: 0, entries: [] } })),
       ]);
       setSub(subRes.data.subscription);
       setBillingToggle(subRes.data.subscription.billingPeriod);
@@ -89,6 +98,8 @@ export function SubscriptionPage() {
       setPlans(subRes.data.availablePlans);
       setAddons(subRes.data.availableAddons ?? []);
       setTickets(tRes.data);
+      setNudges(nudgesRes.data ?? []);
+      setSmsEntries(smsRes.data?.entries ?? []);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load subscription');
     } finally {
@@ -178,18 +189,26 @@ export function SubscriptionPage() {
     }
   };
 
+  const handleDismissNudge = async (id: string) => {
+    try {
+      await apiRequest(`/subscription/nudges/${id}/dismiss`, { method: 'POST' });
+      setNudges((prev) => prev.filter((n) => n.id !== id));
+    } catch {
+      // non-fatal
+    }
+  };
+
   if (loading && !sub) return <LoadingState label="Loading subscription & quotas..." />;
 
-  const renderHeroQuota = (label: string, used: number, limit: number | null, unit = '') => {
-    const pct = limit && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  const renderHeroQuota = (label: string, used: string | number, limit: string | number | null, pctValue: number) => {
     return (
       <div className="hero-quota-item">
         <div className="hero-quota-label">{label}</div>
         <div className="hero-quota-val">
-          {used}{unit} <span style={{ fontSize: '0.82rem', fontWeight: 500, opacity: 0.6 }}>/ {limit !== null ? `${limit}${unit}` : '∞'}</span>
+          {used} <span style={{ fontSize: '0.82rem', fontWeight: 500, opacity: 0.6 }}>/ {limit !== null ? limit : '—'}</span>
         </div>
         <div className="hero-quota-bar">
-          <div style={{ width: `${limit !== null ? pct : 12}%` }} />
+          <div style={{ width: `${Math.min(100, Math.max(pctValue, 4))}%` }} />
         </div>
       </div>
     );
@@ -248,13 +267,89 @@ export function SubscriptionPage() {
               </div>
             </div>
 
-            <div className="hero-quota-grid">
-              {renderHeroQuota('Branches', sub.usage.branches.used, sub.usage.branches.limit)}
-              {renderHeroQuota('Staff', sub.usage.staff.used, sub.usage.staff.limit)}
-              {renderHeroQuota('Members', sub.usage.members.used, sub.usage.members.limit)}
-              {renderHeroQuota('Storage', sub.usage.storageMb.used, sub.usage.storageMb.limit, ' MB')}
+            <div className="hero-quota-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+              {renderHeroQuota(
+                'Branches',
+                sub.usage.branches.used,
+                sub.usage.branches.limit,
+                sub.usage.branches.limit ? Math.round((sub.usage.branches.used / sub.usage.branches.limit) * 100) : 0,
+              )}
+              {renderHeroQuota(
+                'Staff Seats (excl. Owner)',
+                sub.usage.staff.used,
+                sub.usage.staff.limit,
+                sub.usage.staff.limit ? Math.round((sub.usage.staff.used / sub.usage.staff.limit) * 100) : 0,
+              )}
+              {renderHeroQuota(
+                'Active Members (soft cap)',
+                sub.usage.members.used,
+                sub.usage.members.limit,
+                sub.usage.members.limit ? Math.round((sub.usage.members.used / sub.usage.members.limit) * 100) : 0,
+              )}
+              {renderHeroQuota(
+                'Storage',
+                formatStorageGb(sub.usage.storageBytes?.used ?? sub.usage.storageMb.used * 1024 * 1024),
+                sub.usage.storageBytes?.limit !== null && sub.usage.storageBytes?.limit !== undefined
+                  ? formatStorageGb(sub.usage.storageBytes.limit)
+                  : sub.usage.storageMb.limit !== null
+                    ? formatStorageGb(sub.usage.storageMb.limit * 1024 * 1024)
+                    : null,
+                sub.usage.storageBytes?.limit
+                  ? Math.round((sub.usage.storageBytes.used / sub.usage.storageBytes.limit) * 100)
+                  : 0,
+              )}
+              {sub.usage.smsCredits &&
+                renderHeroQuota(
+                  'SMS Credits',
+                  sub.usage.smsCredits.balance,
+                  sub.usage.smsCredits.trialCap ?? sub.usage.smsCredits.monthlyAllowance,
+                  sub.usage.smsCredits.monthlyAllowance > 0
+                    ? Math.round((sub.usage.smsCredits.balance / sub.usage.smsCredits.monthlyAllowance) * 100)
+                    : 0,
+                )}
             </div>
           </section>
+
+          {nudges.length > 0 && (
+            <div style={{ display: 'grid', gap: 10, marginBottom: 18 }}>
+              {nudges.map((n) => (
+                <div
+                  key={n.id ?? n.nudgeKey}
+                  className="card"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    borderLeft: '4px solid var(--primary-700)',
+                    background: '#eff6ff',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Sparkles size={18} style={{ color: 'var(--primary-700)', flexShrink: 0 }} aria-hidden="true" />
+                    <div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--ink-950)' }}>{n.message}</div>
+                      {n.savingsCentavos > 0 && (
+                        <div style={{ fontSize: '0.78rem', color: 'var(--slate-600)' }}>
+                          Estimated annual savings: <strong>{formatCentavos(n.savingsCentavos, sub.plan.currencyCode)}</strong>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {n.id && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label="Dismiss billing suggestion"
+                      onClick={() => void handleDismissNudge(n.id!)}
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
 
           {(sub.status === 'preview' || sub.status === 'pending_payment') && (
             <div
@@ -322,16 +417,7 @@ export function SubscriptionPage() {
                 const effectiveBranches =
                   p.maxBranches !== null ? Math.min(branchCount, p.maxBranches) : branchCount;
                 const exceedsPlanMax = p.maxBranches !== null && branchCount > p.maxBranches;
-                const quote = calculateSubscriptionQuote({
-                  monthlyBaseCentavos: p.monthlyPriceCentavos,
-                  annualBaseCentavos: p.annualPriceCentavos,
-                  includedBranches: p.includedBranches,
-                  extraBranchMonthlyCentavos: p.additionalBranchPriceCentavos,
-                  extraBranchAnnualCentavos: p.additionalBranchAnnualCentavos,
-                  billingPeriod: billingToggle,
-                  branchCount: effectiveBranches,
-                  currencyCode: p.currencyCode,
-                });
+                const quote = getPlanQuote(p, billingToggle, effectiveBranches);
                 const isSamePlan = p.id === sub.plan.id;
                 const isCurrent =
                   isSamePlan &&
@@ -340,7 +426,7 @@ export function SubscriptionPage() {
                 const accent = resolvePlanAccent(p.code, p.badgeColor);
                 const highlights = PLAN_HIGHLIGHTS[p.code] ?? [
                   `Included: ${p.includedBranches} branch(es)`,
-                  `Storage: ${p.maxStorageMb ? `${p.maxStorageMb} MB` : 'Unlimited'}`,
+                  `Storage: ${formatStorageGb(storageLimitBytesOf(p))}`,
                   `Analytics: ${p.analyticsTier}`,
                   `Support: ${p.supportSlaLabel ?? p.supportLevel}`,
                 ];
@@ -369,17 +455,31 @@ export function SubscriptionPage() {
                       </div>
                       <div className="plan-price-sub">
                         {exceedsPlanMax
-                          ? `Max ${p.maxBranches} location (single-branch plan)`
+                          ? `Max ${p.maxBranches} location${p.maxBranches === 1 ? '' : 's'} (self-serve cap)`
                           : billingToggle === 'annual' && p.monthlyPriceCentavos !== null
                             ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo`
-                            : `${p.includedBranches} included branch(es)${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
+                            : `${p.includedBranches} included branch(es)${effectiveBranches > p.includedBranches ? ` + ${effectiveBranches - p.includedBranches} extra` : ''}`}
                       </div>
                       {billingToggle === 'annual' && quote.annualSavingsCentavos > 0 && (
                         <span className="plan-savings-note">
                           Save {formatCentavos(quote.annualSavingsCentavos, p.currencyCode)}/yr
                         </span>
                       )}
+                      <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', marginTop: 4 }}>
+                        {quote.allowances.staffSeats} staff · {formatStorageGb(quote.allowances.storageBytes)} · {quote.allowances.smsMonthlyCredits} SMS/mo
+                      </div>
                     </div>
+
+                    {quote.lineItems.length > 1 && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--slate-600)', borderTop: '1px dashed var(--border)', paddingTop: 8, marginBottom: 8 }}>
+                        {quote.lineItems.map((li) => (
+                          <div key={li.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                            <span>{li.quantity > 1 ? `${li.quantity}× ` : ''}{li.label}</span>
+                            <strong>{formatCentavos(li.chargeTotalCentavos, p.currencyCode)}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <ul className="plan-spec-list">
                       {highlights.map((item) => (
@@ -461,6 +561,39 @@ export function SubscriptionPage() {
                     </p>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {smsEntries.length > 0 && (
+            <div className="card" style={{ marginBottom: 18 }}>
+              <h2 style={{ marginTop: 0, fontSize: '1.04rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+                <MessageSquare size={17} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
+                <span>SMS Credit Ledger (Recent)</span>
+              </h2>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th>Credits</th>
+                      <th>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {smsEntries.slice(0, 12).map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="tabular-nums">{new Date(entry.createdAt).toLocaleString()}</td>
+                        <td><code>{entry.entryType}</code></td>
+                        <td style={{ fontWeight: 700, color: entry.creditsDelta >= 0 ? 'var(--status-success-ink)' : 'var(--status-danger-ink)' }}>
+                          {entry.creditsDelta >= 0 ? `+${entry.creditsDelta}` : entry.creditsDelta}
+                        </td>
+                        <td style={{ fontSize: '0.82rem', color: 'var(--slate-600)' }}>{entry.notes ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}

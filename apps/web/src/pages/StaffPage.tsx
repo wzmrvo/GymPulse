@@ -1,4 +1,5 @@
-import type { BranchDto, CursorPage, StaffDto } from '@gympulse/shared';
+import type { BranchDto, CursorPage, StaffAccessProfileDto, StaffDto } from '@gympulse/shared';
+import { Lock, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PasswordInput } from '../components/PasswordInput';
@@ -21,6 +22,11 @@ export function StaffPage() {
   const { showToast } = useToast();
   const [staff, setStaff] = useState<StaffDto[]>([]);
   const [branches, setBranches] = useState<BranchDto[]>([]);
+  const [profiles, setProfiles] = useState<StaffAccessProfileDto[]>([]);
+  const [profileLimit, setProfileLimit] = useState<number>(2);
+  const [newProfileName, setNewProfileName] = useState('');
+  const [newProfileCode, setNewProfileCode] = useState('');
+  const [newProfileScope, setNewProfileScope] = useState<'all' | 'assigned'>('assigned');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -41,12 +47,15 @@ export function StaffPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [sRes, bRes] = await Promise.all([
+      const [sRes, bRes, pRes] = await Promise.all([
         apiRequest<CursorPage<StaffDto>>('/staff'),
         apiRequest<{ data: BranchDto[] }>('/branches?status=active'),
+        apiRequest<{ data: { profiles: StaffAccessProfileDto[]; profileLimit: number } }>('/access-profiles').catch(() => ({ data: { profiles: [] as StaffAccessProfileDto[], profileLimit: 2 } })),
       ]);
       setStaff(sRes.data);
       setBranches(bRes.data);
+      setProfiles(pRes.data.profiles ?? []);
+      setProfileLimit(pRes.data.profileLimit ?? 2);
       if (bRes.data[0]) {
         setBranchIds((prev) => (prev.length === 0 ? [bRes.data[0]!.id] : prev));
       }
@@ -119,6 +128,50 @@ export function StaffPage() {
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to archive staff');
       setArchiveTarget(null);
+    }
+  };
+
+  const handleCreateProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusyAction(true);
+    try {
+      await apiRequest('/access-profiles', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: newProfileCode.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_'),
+          name: newProfileName.trim(),
+          branchScope: newProfileScope,
+          permissions: {
+            members: { view: true, create: true, edit: false, delete: false, export: false },
+            attendance: { view: true, create: true, edit: false, delete: false, export: false },
+            memberships: { view: true, create: false, edit: false, delete: false, export: false },
+          },
+          hiddenFields: ['finance.totals'],
+        }),
+      });
+      showToast(`Created access profile "${newProfileName.trim()}"`, 'success');
+      setNewProfileName('');
+      setNewProfileCode('');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to create access profile');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDeleteProfile = async (p: StaffAccessProfileDto) => {
+    setError('');
+    setBusyAction(true);
+    try {
+      await apiRequest(`/access-profiles/${p.id}`, { method: 'DELETE' });
+      showToast(`Deleted access profile "${p.name}"`, 'success');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to delete access profile');
+    } finally {
+      setBusyAction(false);
     }
   };
 
@@ -261,6 +314,88 @@ export function StaffPage() {
           </div>
         </form>
       )}
+
+      <div className="card" style={{ marginTop: 18 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          <h2 style={{ margin: 0, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Shield size={17} style={{ color: 'var(--primary-700)' }} aria-hidden="true" />
+            <span>Access Profiles ({profiles.length} / {profileLimit})</span>
+          </h2>
+          <span style={{ fontSize: '0.8rem', color: 'var(--slate-500)' }}>
+            {profileLimit <= 2
+              ? 'Solo Gym includes fixed Owner & Staff profiles'
+              : `Up to ${profileLimit} configurable profiles on your plan`}
+          </span>
+        </div>
+        {profiles.length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Profile</th>
+                  <th>Scope</th>
+                  <th>Type</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {profiles.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <strong>{p.name}</strong>
+                      {p.description && <div style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>{p.description}</div>}
+                    </td>
+                    <td><code>{p.branchScope}</code></td>
+                    <td>
+                      {p.isLocked ? (
+                        <span className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Lock size={11} aria-hidden="true" /> Locked
+                        </span>
+                      ) : (
+                        <span className="badge badge-green">Editable</span>
+                      )}
+                    </td>
+                    <td>
+                      {isOwner && !p.isSystem && !p.isLocked && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busyAction}
+                          onClick={() => void handleDeleteProfile(p)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" /> Delete
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {isOwner && profileLimit > 2 && profiles.length < profileLimit && (
+          <form onSubmit={(e) => void handleCreateProfile(e)} style={{ marginTop: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' }}>
+            <div className="field" style={{ minWidth: 160 }}>
+              <label htmlFor="prof-name">New Profile Name</label>
+              <input id="prof-name" required value={newProfileName} onChange={(e) => setNewProfileName(e.target.value)} placeholder="e.g., Night Desk" />
+            </div>
+            <div className="field" style={{ minWidth: 140 }}>
+              <label htmlFor="prof-code">Code</label>
+              <input id="prof-code" required value={newProfileCode} onChange={(e) => setNewProfileCode(e.target.value)} placeholder="night_desk" />
+            </div>
+            <div className="field" style={{ minWidth: 140 }}>
+              <label htmlFor="prof-scope">Branch Scope</label>
+              <select id="prof-scope" value={newProfileScope} onChange={(e) => setNewProfileScope(e.target.value as 'all' | 'assigned')}>
+                <option value="assigned">Assigned branches</option>
+                <option value="all">All branches</option>
+              </select>
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={busyAction}>
+              Add Profile
+            </button>
+          </form>
+        )}
+      </div>
 
       <ConfirmDialog
         open={!!archiveTarget}

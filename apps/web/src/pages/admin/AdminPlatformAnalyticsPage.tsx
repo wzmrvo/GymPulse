@@ -3,7 +3,7 @@ import type {
   PlatformAnalyticsDto,
   PlatformJobDto,
 } from '@gympulse/shared';
-import { Activity, BarChart3, Plug, RefreshCw, Server } from 'lucide-react';
+import { Activity, BarChart3, Coins, Plug, RefreshCw, Server } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../../components/StateViews';
 import { useToast } from '../../components/Toast';
@@ -19,10 +19,32 @@ function formatPhp(centavos: number): string {
   return `PHP ${(centavos / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+interface CostToServePayload {
+  unitCosts: {
+    smsCentavosPerMessage: number;
+    storageCentavosPerGbMonth: number;
+    highCostAlertPct: number;
+  };
+  organizations: Array<{
+    organizationId: string;
+    organizationName: string;
+    planCode: string;
+    planName: string;
+    revenueCentavos: number;
+    smsSent: number;
+    storageGb: number;
+    estimatedCostCentavos: number;
+    marginCentavos: number;
+    costToPricePct: number;
+    flaggedHighCost: boolean;
+  }>;
+}
+
 export function AdminPlatformAnalyticsPage() {
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'bi' | 'integrations' | 'jobs'>('bi');
+  const [tab, setTab] = useState<'bi' | 'cost' | 'integrations' | 'jobs'>('bi');
   const [analytics, setAnalytics] = useState<PlatformAnalyticsDto | null>(null);
+  const [costData, setCostData] = useState<CostToServePayload | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationConfigDto[]>([]);
   const [jobs, setJobs] = useState<PlatformJobDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,14 +55,16 @@ export function AdminPlatformAnalyticsPage() {
     setLoading(true);
     setError('');
     try {
-      const [anRes, intRes, jobRes] = await Promise.all([
+      const [anRes, intRes, jobRes, costRes] = await Promise.all([
         apiRequest<{ data: PlatformAnalyticsDto }>('/admin/analytics/platform'),
         apiRequest<{ data: IntegrationConfigDto[] }>('/admin/integrations'),
         apiRequest<{ data: PlatformJobDto[] }>('/admin/jobs/persistent'),
+        apiRequest<{ data: CostToServePayload }>('/admin/cost-to-serve').catch(() => ({ data: null })),
       ]);
       setAnalytics(anRes.data);
       setIntegrations(intRes.data);
       setJobs(jobRes.data);
+      setCostData(costRes.data);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load platform intelligence');
     } finally {
@@ -84,6 +108,10 @@ export function AdminPlatformAnalyticsPage() {
         <button type="button" className={`quick-action-btn ${tab === 'bi' ? 'quick-action-btn-primary' : ''}`} onClick={() => setTab('bi')}>
           <BarChart3 size={15} aria-hidden="true" />
           <span>SaaS BI & Usage</span>
+        </button>
+        <button type="button" className={`quick-action-btn ${tab === 'cost' ? 'quick-action-btn-primary' : ''}`} onClick={() => setTab('cost')}>
+          <Coins size={15} aria-hidden="true" />
+          <span>Cost-to-Serve (P1)</span>
         </button>
         <button type="button" className={`quick-action-btn ${tab === 'integrations' ? 'quick-action-btn-primary' : ''}`} onClick={() => setTab('integrations')}>
           <Plug size={15} aria-hidden="true" />
@@ -176,6 +204,62 @@ export function AdminPlatformAnalyticsPage() {
             </div>
           </div>
         </>
+      )}
+
+      {tab === 'cost' && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.04rem' }}>Cost-to-Serve & Margin View (P1)</h2>
+              <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--slate-600)' }}>
+                Estimated monthly SMS + storage cost per organization. Orgs at or above{' '}
+                <strong>{costData?.unitCosts.highCostAlertPct ?? 40}%</strong> cost-to-price are flagged.
+              </p>
+            </div>
+            <StatusChip tone="info" label="Metering Active" />
+          </div>
+          {!costData || costData.organizations.length === 0 ? (
+            <EmptyState icon={Coins} title="No metering rows yet" description="Active organizations with subscriptions appear here." />
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Organization</th>
+                    <th>Plan</th>
+                    <th>Revenue</th>
+                    <th>SMS Sent</th>
+                    <th>Storage</th>
+                    <th>Est. Cost</th>
+                    <th>Margin</th>
+                    <th>Cost %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {costData.organizations.map((row) => (
+                    <tr key={row.organizationId}>
+                      <td><strong>{row.organizationName}</strong></td>
+                      <td><code>{row.planCode}</code></td>
+                      <td className="tabular-nums">{formatPhp(row.revenueCentavos)}</td>
+                      <td className="tabular-nums">{row.smsSent}</td>
+                      <td className="tabular-nums">{row.storageGb.toFixed(2)} GB</td>
+                      <td className="tabular-nums">{formatPhp(row.estimatedCostCentavos)}</td>
+                      <td className="tabular-nums" style={{ fontWeight: 700, color: row.marginCentavos >= 0 ? 'var(--status-success-ink)' : 'var(--status-danger-ink)' }}>
+                        {formatPhp(row.marginCentavos)}
+                      </td>
+                      <td>
+                        <StatusChip
+                          tone={row.flaggedHighCost ? 'danger' : 'success'}
+                          label={`${row.costToPricePct}%${row.flaggedHighCost ? ' HIGH' : ''}`}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
 
       {tab === 'integrations' && (

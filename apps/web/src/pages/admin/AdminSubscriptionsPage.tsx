@@ -1,7 +1,7 @@
 import {
   calculateAnnualBilling,
-  calculateSubscriptionQuote,
   formatCentavos,
+  formatStorageGb,
   type OrganizationSubscriptionDto,
   type SubscriptionAddonDto,
   type SubscriptionDiscountDto,
@@ -33,6 +33,7 @@ import { PlanBadge, resolvePlanAccent } from '../../components/PlanBadge';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../../components/StateViews';
 import { useToast } from '../../components/Toast';
 import { ApiClientError, apiRequest } from '../../lib/api';
+import { getPlanQuote, storageLimitBytesOf } from '../../lib/plan-quote';
 
 function formatMoney(centavos: number | null, currency: string): string {
   if (centavos === null) return 'TBD';
@@ -540,16 +541,7 @@ export function AdminSubscriptionsPage() {
   };
 
   const openActivateModal = (sub: OrganizationSubscriptionDto) => {
-    const quote = calculateSubscriptionQuote({
-      monthlyBaseCentavos: sub.plan.monthlyPriceCentavos,
-      annualBaseCentavos: sub.plan.annualPriceCentavos,
-      includedBranches: sub.plan.includedBranches,
-      extraBranchMonthlyCentavos: sub.plan.additionalBranchPriceCentavos,
-      extraBranchAnnualCentavos: sub.plan.additionalBranchAnnualCentavos,
-      billingPeriod: sub.billingPeriod,
-      branchCount: sub.selectedBranchCount || 1,
-      currencyCode: sub.plan.currencyCode,
-    });
+    const quote = getPlanQuote(sub.plan, sub.billingPeriod, sub.selectedBranchCount || 1);
     const pendingBill = sub.billingRecords.find((b) => b.status === 'pending');
     setActivateTarget(sub);
     setActPeriod(sub.billingPeriod);
@@ -841,7 +833,7 @@ export function AdminSubscriptionsPage() {
                       </div>
                       <div className="plan-spec-kv">
                         <span>Storage / Staff</span>
-                        <strong>{p.maxStorageMb ? `${p.maxStorageMb} MB` : '∞'} · {p.maxStaff ?? '∞'}</strong>
+                        <strong>{formatStorageGb(storageLimitBytesOf(p))} · {p.maxStaff ?? '—'}</strong>
                       </div>
                       <div className="plan-spec-kv">
                         <span>Analytics / Trial</span>

@@ -20,6 +20,7 @@ import { AttendancePage } from './pages/AttendancePage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BranchesPage } from './pages/BranchesPage';
 import { DashboardShellPage } from './pages/DashboardShellPage';
+import { DataManagementPage } from './pages/DataManagementPage';
 import { FinancePage } from './pages/FinancePage';
 import { GymRankPage } from './pages/GymRankPage';
 import { HelpCenterPage } from './pages/HelpCenterPage';
@@ -88,6 +89,7 @@ function ProtectedRoutes() {
             <Route path="/organization" element={<OrganizationPage />} />
             <Route path="/relationships" element={<RelationshipsPage />} />
             <Route path="/subscription" element={<SubscriptionPage />} />
+            <Route path="/data-management" element={<DataManagementPage />} />
             <Route path="/branches" element={<BranchesPage />} />
             <Route path="/staff" element={<StaffPage />} />
             <Route path="/audit-logs" element={<AuditLogsPage />} />

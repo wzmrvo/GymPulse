@@ -1,6 +1,6 @@
 import {
-  calculateSubscriptionQuote,
   formatCentavos,
+  formatStorageGb,
   type SubscriptionAddonDto,
   type SubscriptionPlanDto,
 } from '@gympulse/shared';
@@ -21,6 +21,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { PlanBadge, resolvePlanAccent } from '../components/PlanBadge';
 import { ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
 import { ApiClientError, apiRequest } from '../lib/api';
+import { getPlanQuote, storageLimitBytesOf } from '../lib/plan-quote';
 
 const PLAN_HIGHLIGHTS: Record<string, string[]> = {
   solo_gym: [
@@ -172,20 +173,11 @@ export function PublicPricingPreviewPage() {
                 const effectiveBranches =
                   p.maxBranches !== null ? Math.min(branchCount, p.maxBranches) : branchCount;
                 const exceedsPlanMax = p.maxBranches !== null && branchCount > p.maxBranches;
-                const quote = calculateSubscriptionQuote({
-                  monthlyBaseCentavos: p.monthlyPriceCentavos,
-                  annualBaseCentavos: p.annualPriceCentavos,
-                  includedBranches: p.includedBranches,
-                  extraBranchMonthlyCentavos: p.additionalBranchPriceCentavos,
-                  extraBranchAnnualCentavos: p.additionalBranchAnnualCentavos,
-                  billingPeriod: billing,
-                  branchCount: effectiveBranches,
-                  currencyCode: p.currencyCode,
-                });
+                const quote = getPlanQuote(p, billing, effectiveBranches);
                 const accent = resolvePlanAccent(p.code, p.badgeColor);
                 const highlights = PLAN_HIGHLIGHTS[p.code] ?? [
                   `Included: ${p.includedBranches} branch(es)`,
-                  `Storage: ${p.maxStorageMb ? `${p.maxStorageMb} MB` : 'Unlimited'}`,
+                  `Storage: ${formatStorageGb(storageLimitBytesOf(p))}`,
                   `Analytics: ${p.analyticsTier}`,
                   `Support: ${p.supportSlaLabel ?? p.supportLevel}`,
                 ];
@@ -216,16 +208,19 @@ export function PublicPricingPreviewPage() {
                       </div>
                       <div className="plan-price-sub">
                         {exceedsPlanMax
-                          ? `Max ${p.maxBranches} location (single-branch plan)`
+                          ? `Max ${p.maxBranches} location${p.maxBranches === 1 ? '' : 's'} (self-serve cap)`
                           : billing === 'annual' && p.monthlyPriceCentavos !== null
                             ? `Effective ${formatCentavos(quote.effectiveMonthlyCentavos, p.currencyCode)}/mo · 12-mo lock`
-                            : `${p.includedBranches} branch included${quote.extraBranchCount > 0 ? ` + ${quote.extraBranchCount} extra` : ''}`}
+                            : `${p.includedBranches} branch included${effectiveBranches > p.includedBranches ? ` + ${effectiveBranches - p.includedBranches} extra` : ''}`}
                       </div>
                       {billing === 'annual' && quote.annualSavingsCentavos > 0 && (
                         <span className="plan-savings-note">
                           Save {formatCentavos(quote.annualSavingsCentavos, p.currencyCode)}/yr
                         </span>
                       )}
+                      <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', marginTop: 4 }}>
+                        {quote.allowances.staffSeats} staff · {formatStorageGb(quote.allowances.storageBytes)} · {quote.allowances.smsMonthlyCredits} SMS/mo
+                      </div>
                     </div>
 
                     <ul className="plan-spec-list">

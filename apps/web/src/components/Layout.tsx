@@ -293,6 +293,12 @@ export function Layout({ children }: { children: ReactNode }) {
                 </NavLink>
               )}
               {isManagerOrOwner && (
+                <NavLink to="/data-management" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <HardDrive size={17} aria-hidden="true" />
+                  <span>Data & Storage</span>
+                </NavLink>
+              )}
+              {isManagerOrOwner && (
                 <NavLink to="/audit-logs" className="nav-link" onClick={() => setMenuOpen(false)}>
                   <ScrollText size={17} aria-hidden="true" />
                   <span>Audit Log</span>
