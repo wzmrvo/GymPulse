@@ -9,3 +9,13 @@ export {
   getOrgSubscriptionAndEntitlements,
   recordSubscriptionHistory,
 } from './subscriptions.service.js';
+export {
+  debitSmsCreditsAtomic,
+  ensureMonthlySmsGrant,
+  getSmsCreditBalance,
+  grantSmsPackCredits,
+} from './sms-credits.service.js';
+export {
+  dismissBillingNudge,
+  evaluateBillingNudges,
+} from './billing-nudges.service.js';

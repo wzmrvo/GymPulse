@@ -1,14 +1,18 @@
 import type {
+  ExtraBranchTier,
   OrganizationSubscriptionDto,
+  PerExtraBranchGrowth,
   QuotaUsageDto,
   SubscriptionBillingRecordDto,
   SubscriptionHistoryDto,
   SubscriptionPlanDto,
   SubscriptionStatus,
 } from '@gympulse/shared';
+import { BYTES_PER_GB, bytesToGb } from '@gympulse/shared';
 import type { DbQueryClient } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
 import { getConfig } from '../administration/index.js';
+import { ensureMonthlySmsGrant } from './sms-credits.service.js';
 
 export interface PlanRow {
   id: string;
@@ -33,6 +37,13 @@ export interface PlanRow {
   max_active_promo_codes: number | null;
   max_winback_automations: number | null;
   audit_log_retention_days: number | null;
+  extra_branch_tiers_json: ExtraBranchTier[] | null;
+  per_extra_branch_json: PerExtraBranchGrowth | null;
+  included_storage_bytes: string | null;
+  report_history_months: number | null;
+  profile_limit: number | null;
+  annual_months_free: number | null;
+  price_version: number | null;
   badge_label: string | null;
   badge_color: string | null;
   badge_public_visible: boolean;
@@ -53,7 +64,9 @@ export const PLAN_SELECT_COLS = `
   included_branches, max_branches, max_staff, max_storage_mb, max_members,
   analytics_tier, support_level, support_sla_label, sms_monthly_allowance,
   max_custom_roles, max_active_promo_codes, max_winback_automations,
-  audit_log_retention_days, badge_label, badge_color, badge_public_visible,
+  audit_log_retention_days, extra_branch_tiers_json, per_extra_branch_json,
+  included_storage_bytes, report_history_months, profile_limit,
+  annual_months_free, price_version, badge_label, badge_color, badge_public_visible,
   display_order, is_primary_tier, pricing_status, grandfather_existing,
   entitlements_json, trial_days, is_proposed_default, status, updated_at
 `;
@@ -84,6 +97,13 @@ export function mapPlanRow(r: PlanRow): SubscriptionPlanDto {
     maxActivePromoCodes: r.max_active_promo_codes ?? null,
     maxWinbackAutomations: r.max_winback_automations ?? null,
     auditLogRetentionDays: r.audit_log_retention_days ?? null,
+    extraBranchTiers: Array.isArray(r.extra_branch_tiers_json) ? r.extra_branch_tiers_json : [],
+    perExtraBranch: r.per_extra_branch_json ?? { seats: 0, storageBytes: 0, smsCredits: 0 },
+    includedStorageBytes: r.included_storage_bytes !== null ? Number(r.included_storage_bytes) : null,
+    reportHistoryMonths: r.report_history_months ?? null,
+    profileLimit: r.profile_limit ?? null,
+    annualMonthsFree: r.annual_months_free ?? 2,
+    priceVersion: r.price_version ?? 1,
     badgeLabel: r.badge_label ?? r.name,
     badgeColor: r.badge_color ?? '#0066FF',
     badgePublicVisible: Boolean(r.badge_public_visible),
@@ -274,18 +294,34 @@ export async function getOrgSubscriptionAndEntitlements(
     `SELECT count(*)::text AS cnt FROM branches WHERE organization_id = $1 AND status = 'active'`,
     [orgId],
   );
+  // CRITICAL v4 rule: the owner account NEVER consumes a staff seat!
   const staffUsedRes = await tx.query<{ cnt: string }>(
-    `SELECT count(*)::text AS cnt FROM organization_memberships WHERE organization_id = $1 AND status = 'active'`,
+    `SELECT count(*)::text AS cnt
+       FROM organization_memberships
+      WHERE organization_id = $1
+        AND status = 'active'
+        AND role <> 'owner'`,
     [orgId],
   );
   const memberUsedRes = await tx.query<{ cnt: string }>(
-    `SELECT count(*)::text AS cnt FROM members WHERE organization_id = $1 AND status = 'active'`,
+    `SELECT count(*)::text AS cnt
+       FROM members
+      WHERE organization_id = $1
+        AND status = 'active'
+        AND deleted_at IS NULL`,
     [orgId],
   );
   const storageUsedRes = await tx.query<{ bytes: string }>(
-    `SELECT COALESCE(sum(size_bytes), 0)::text AS bytes FROM stored_files WHERE organization_id = $1 AND deleted_at IS NULL`,
+    `SELECT COALESCE(sum(size_bytes), 0)::text AS bytes
+       FROM stored_files
+      WHERE organization_id = $1
+        AND deleted_at IS NULL`,
     [orgId],
   );
+
+  const selectedBranches = Math.max(1, sub.selected_branch_count ?? 1);
+  const extraBranches = Math.max(0, selectedBranches - plan.includedBranches);
+  const growth = plan.perExtraBranch ?? { seats: 0, storageBytes: 0, smsCredits: 0 };
 
   const baseBranches =
     overrideQuotas.maxBranches !== undefined
@@ -293,46 +329,100 @@ export async function getOrgSubscriptionAndEntitlements(
       : plan.maxBranches !== null
         ? plan.maxBranches
         : plan.code === 'multi_branch' || sub.status !== 'trialing' || sub.selected_branch_count > 1
-          ? Math.max(1, sub.selected_branch_count)
+          ? selectedBranches
           : null;
   const baseStaff =
-    overrideQuotas.maxStaff !== undefined ? overrideQuotas.maxStaff : plan.maxStaff;
-  const baseStorageMb =
-    overrideQuotas.maxStorageMb !== undefined ? overrideQuotas.maxStorageMb : plan.maxStorageMb;
+    overrideQuotas.maxStaff !== undefined
+      ? overrideQuotas.maxStaff
+      : plan.maxStaff !== null
+        ? plan.maxStaff + extraBranches * growth.seats
+        : null;
+  const baseStorageBytes =
+    overrideQuotas.maxStorageMb !== undefined
+      ? overrideQuotas.maxStorageMb !== null
+        ? overrideQuotas.maxStorageMb * 1024 * 1024
+        : null
+      : plan.includedStorageBytes !== null && plan.includedStorageBytes !== undefined
+        ? plan.includedStorageBytes + extraBranches * growth.storageBytes
+        : plan.maxStorageMb !== null
+          ? plan.maxStorageMb * 1024 * 1024
+          : null;
   const baseMembers =
     overrideQuotas.maxMembers !== undefined ? overrideQuotas.maxMembers : plan.maxMembers;
 
+  const bonusStorageBytes =
+    (bonusMap.get('extra_storage_bytes') ?? 0) + (bonusMap.get('extra_storage_mb') ?? 0) * 1024 * 1024;
   const maxBranches = baseBranches !== null ? baseBranches + (bonusMap.get('extra_branch') ?? 0) : null;
   const maxStaff = baseStaff !== null ? baseStaff + (bonusMap.get('extra_staff') ?? 0) : null;
-  const maxStorageMb =
-    baseStorageMb !== null ? baseStorageMb + (bonusMap.get('extra_storage_mb') ?? 0) : null;
+  const maxStorageBytes = baseStorageBytes !== null ? baseStorageBytes + bonusStorageBytes : null;
+  const maxStorageMb = maxStorageBytes !== null ? Math.round(maxStorageBytes / (1024 * 1024)) : null;
 
-  const storageUsedMb =
-    Math.round((Number(storageUsedRes.rows[0]?.bytes ?? '0') / (1024 * 1024)) * 100) / 100;
+  const storageUsedBytes = Number(storageUsedRes.rows[0]?.bytes ?? '0');
+  const storageUsedMb = Math.round((storageUsedBytes / (1024 * 1024)) * 100) / 100;
 
   const thresholds = await getConfig<{
     warningPct: number;
     criticalPct: number;
+    graceBufferPct?: number;
     blockUploadsOnCritical: boolean;
   }>(tx, 'storage.thresholds', {
     warningPct: 80,
-    criticalPct: 95,
-    blockUploadsOnCritical: false,
+    criticalPct: 100,
+    graceBufferPct: 5,
+    blockUploadsOnCritical: true,
   });
+  const gracePct = thresholds.graceBufferPct ?? 5;
+  const graceLimitBytes =
+    maxStorageBytes !== null ? Math.round(maxStorageBytes * (1 + gracePct / 100)) : null;
 
   let storageAlertLevel: 'ok' | 'warning' | 'critical' = 'ok';
-  if (maxStorageMb !== null && maxStorageMb > 0) {
-    const pct = (storageUsedMb / maxStorageMb) * 100;
+  if (maxStorageBytes !== null && maxStorageBytes > 0) {
+    const pct = (storageUsedBytes / maxStorageBytes) * 100;
     if (pct >= thresholds.criticalPct) storageAlertLevel = 'critical';
     else if (pct >= thresholds.warningPct) storageAlertLevel = 'warning';
   }
 
+  const membersUsed = Number(memberUsedRes.rows[0]?.cnt ?? '0');
+  let memberAlertLevel: 'ok' | 'warning' | 'grace' | 'over' = 'ok';
+  if (baseMembers !== null && baseMembers > 0) {
+    const mPct = (membersUsed / baseMembers) * 100;
+    if (mPct > 110) memberAlertLevel = 'over';
+    else if (mPct > 100) memberAlertLevel = 'grace';
+    else if (mPct >= 80) memberAlertLevel = 'warning';
+  }
+
+  const subPolicy = await getConfig<{ trialSmsCap?: number }> (tx, 'subscriptions.policy', {
+    trialSmsCap: 20,
+  });
+  const monthlySmsAllowance =
+    (plan.smsMonthlyAllowance ?? 0) + extraBranches * (growth.smsCredits ?? 0);
+  const isTrial = sub.status === 'trialing' || sub.status === 'preview';
+  const smsBalance = await ensureMonthlySmsGrant(tx, {
+    orgId,
+    monthlyAllowance: monthlySmsAllowance,
+    isTrial,
+    trialCap: subPolicy.trialSmsCap ?? 20,
+  });
+
   const usage: QuotaUsageDto = {
     branches: { used: Number(branchUsedRes.rows[0]?.cnt ?? '0'), limit: maxBranches },
     staff: { used: Number(staffUsedRes.rows[0]?.cnt ?? '0'), limit: maxStaff },
-    members: { used: Number(memberUsedRes.rows[0]?.cnt ?? '0'), limit: baseMembers },
+    members: { used: membersUsed, limit: baseMembers, softCapPct: baseMembers ? Math.round((membersUsed / baseMembers) * 100) : 0 },
     storageMb: { used: storageUsedMb, limit: maxStorageMb },
+    storageBytes: {
+      used: storageUsedBytes,
+      limit: maxStorageBytes,
+      graceLimitBytes,
+      usedGb: bytesToGb(storageUsedBytes),
+      limitGb: maxStorageBytes !== null ? bytesToGb(maxStorageBytes) : null,
+    },
+    smsCredits: {
+      balance: smsBalance,
+      monthlyAllowance: monthlySmsAllowance,
+      trialCap: isTrial ? (subPolicy.trialSmsCap ?? 20) : null,
+    },
     storageAlertLevel,
+    memberAlertLevel,
   };
 
   let billingRecords: SubscriptionBillingRecordDto[] = [];
@@ -447,25 +537,29 @@ export async function assertBranchQuota(tx: DbQueryClient, orgId: string): Promi
 }
 
 export async function assertStaffQuota(tx: DbQueryClient, orgId: string): Promise<void> {
+  // Org-scoped advisory lock prevents parallel staff invites from bypassing seat cap.
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`staff_quota:${orgId}`]);
   const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
   const limit = sub.usage.staff.limit;
   if (limit !== null && sub.usage.staff.used >= limit) {
     throw new AppError(
       403,
       'QUOTA_EXCEEDED',
-      `Active staff limit reached (${sub.usage.staff.used}/${limit}) for your current subscription plan.`,
+      `Active staff seat limit reached (${sub.usage.staff.used}/${limit}, owner excluded). Add a +5 Staff Seats pack or upgrade your plan.`,
     );
   }
 }
 
 export async function assertMemberQuota(tx: DbQueryClient, orgId: string): Promise<void> {
+  // Soft cap only (v4 rule): warn at 80%, allow 10% grace, never block check-in/receipts/finance.
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`member_quota:${orgId}`]);
   const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
   const limit = sub.usage.members.limit;
-  if (limit !== null && sub.usage.members.used >= limit) {
+  if (limit !== null && sub.usage.members.used >= Math.ceil(limit * 1.1)) {
     throw new AppError(
       403,
       'QUOTA_EXCEEDED',
-      `Active member limit reached (${sub.usage.members.used}/${limit}) for your current subscription plan.`,
+      `Active member soft cap + 10% grace exceeded (${sub.usage.members.used}/${limit}) for your ${sub.plan.name} plan. Upgrade to add more members (existing check-ins remain enabled).`,
     );
   }
 }
@@ -475,29 +569,19 @@ export async function assertStorageQuota(
   orgId: string,
   incomingBytes: number,
 ): Promise<void> {
+  // Org-scoped advisory lock prevents parallel uploads from bypassing storage cap.
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`storage_quota:${orgId}`]);
   const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
-  const thresholds = await getConfig<{ blockUploadsOnCritical: boolean }> (
-    tx,
-    'storage.thresholds',
-    { blockUploadsOnCritical: false },
-  );
-  if (thresholds.blockUploadsOnCritical && sub.usage.storageAlertLevel === 'critical') {
+  const st = sub.usage.storageBytes;
+  if (!st || st.limit === null) return;
+  const maxAllowed = st.graceLimitBytes ?? st.limit;
+  if (st.used + Math.max(0, incomingBytes) > maxAllowed) {
+    const limitGb = (st.limit / BYTES_PER_GB).toFixed(2);
     throw new AppError(
       403,
       'STORAGE_QUOTA_EXCEEDED',
-      'Uploads are temporarily blocked because your organization reached the critical storage threshold.',
+      `Storage limit (${limitGb} GB + 5% grace buffer) would be exceeded. Clean up files, add +10 GB Storage, or upgrade your plan.`,
     );
-  }
-  const limitMb = sub.usage.storageMb.limit;
-  if (limitMb !== null) {
-    const projectedMb = sub.usage.storageMb.used + incomingBytes / (1024 * 1024);
-    if (projectedMb > limitMb) {
-      throw new AppError(
-        403,
-        'STORAGE_QUOTA_EXCEEDED',
-        `Storage limit (${limitMb} MB) would be exceeded. Free up temporary files or upgrade your plan.`,
-      );
-    }
   }
 }
 

@@ -15,6 +15,10 @@ import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '..
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
 import { getMemberSmsProfile } from '../members/index.js';
 import { getExpiringMembershipsForDate } from '../memberships/index.js';
+import {
+  debitSmsCreditsAtomic,
+  getOrgSubscriptionAndEntitlements,
+} from '../subscriptions/index.js';
 
 export const notificationsRoutes = new Hono<AppEnv>();
 
@@ -121,7 +125,11 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
     let sent = 0;
     let suppressed = 0;
     let skippedDuplicate = 0;
+    let queuedNoCredits = 0;
     let failed = 0;
+
+    // Ensure monthly SMS grant (or trial cap of 20) exists before running reminders.
+    await getOrgSubscriptionAndEntitlements(tx, orgId, false);
 
     for (const daysBefore of steps) {
       const targetDate = addCalendarDays(refDate, daysBefore);
@@ -164,6 +172,28 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
           continue;
         }
 
+        // Atomic SMS credit debit (v4 rule: queue cleanly when credits run out)
+        const debit = await debitSmsCreditsAtomic(tx, {
+          orgId,
+          credits: 1,
+          sourceRef: templateKey,
+          idempotencyKey: `sms:${scheduleStepKey}`,
+          actorUserId: auth.userId,
+          notes: `Expiry reminder (${daysBefore}d)`,
+        });
+        if (!debit.ok) {
+          await tx.query(
+            `INSERT INTO notification_logs (
+               organization_id, branch_id, member_id, member_membership_id,
+               channel, template_key, schedule_step_key, phone_masked,
+               provider_name, status, suppressed_reason
+             ) VALUES ($1, $2, $3, $4, 'sms', $5, $6, $7, $8, 'queued', 'insufficient_sms_credits')`,
+            [orgId, item.branchId, item.memberId, item.membershipId, templateKey, scheduleStepKey, phoneMasked, sms.name],
+          );
+          queuedNoCredits += 1;
+          continue;
+        }
+
         const body = renderSafeExpirySms(member.fullName, org.name, item.currentEndDate, daysBefore);
         const sendRes = await sms.send({
           organizationId: orgId,
@@ -199,7 +229,7 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
       }
     }
 
-    return { provider: sms.name, referenceDate: refDate, sent, suppressed, skippedDuplicate, failed };
+    return { provider: sms.name, referenceDate: refDate, sent, suppressed, skippedDuplicate, queuedNoCredits, failed };
   });
 
   return c.json({ data: summary }, 200);

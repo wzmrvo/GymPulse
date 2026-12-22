@@ -4,12 +4,15 @@ import {
   calculateSubscriptionQuote,
   deleteSubscriptionPlanSchema,
   grantOrgAddonSchema,
+  quote,
   recordSubscriptionBillingSchema,
   submitManualPaymentRequestSchema,
   updateSubscriptionSelectionSchema,
   upsertSubscriptionAddonSchema,
   upsertSubscriptionDiscountSchema,
   upsertSubscriptionPlanSchema,
+  validatePricingGuards,
+  type QuotePlanInput,
   type SubscriptionAddonDto,
   type SubscriptionDiscountDto,
 } from '@gympulse/shared';
@@ -21,7 +24,10 @@ import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
+import { ManualBillingProvider } from '../../providers/billing.js';
 import { requireAdminPermission, writeAuditEvent } from '../administration/index.js';
+import { dismissBillingNudge, evaluateBillingNudges } from './billing-nudges.service.js';
+import { getSmsCreditBalance } from './sms-credits.service.js';
 import {
   getOrgSubscriptionAndEntitlements,
   mapPlanRow,
@@ -33,6 +39,27 @@ import {
 export const publicPlansRoutes = new Hono<AppEnv>();
 export const subscriptionRoutes = new Hono<AppEnv>();
 export const adminSubscriptionsRoutes = new Hono<AppEnv>();
+const billingProvider = new ManualBillingProvider();
+
+function planRowToQuoteInput(p: PlanRow): QuotePlanInput {
+  return {
+    id: p.id,
+    code: p.code,
+    name: p.name,
+    monthlyPriceCentavos: p.monthly_price_centavos !== null ? Number(p.monthly_price_centavos) : 0,
+    annualPriceCentavos: p.annual_price_centavos !== null ? Number(p.annual_price_centavos) : null,
+    includedBranches: p.included_branches ?? 1,
+    maxBranches: p.max_branches,
+    extraBranchTiers: Array.isArray(p.extra_branch_tiers_json) ? p.extra_branch_tiers_json : [],
+    perExtraBranch: p.per_extra_branch_json ?? { seats: 0, storageBytes: 0, smsCredits: 0 },
+    maxStaff: p.max_staff ?? 0,
+    includedStorageBytes: p.included_storage_bytes !== null ? Number(p.included_storage_bytes) : (p.max_storage_mb ?? 0) * 1024 * 1024,
+    maxMembers: p.max_members ?? 0,
+    smsMonthlyAllowance: p.sms_monthly_allowance ?? 0,
+    annualMonthsFree: p.annual_months_free ?? 2,
+    status: p.status === 'archived' ? 'archived' : 'active',
+  };
+}
 
 // ============================================================================
 // Public Catalog (/api/v1/public/plans) — zero private tenant data
@@ -47,6 +74,25 @@ publicPlansRoutes.get('/', rateLimit('read', 180), async (c) => {
     return res.rows[0]?.payload ?? { plans: [], addons: [] };
   });
   return c.json({ data: catalog }, 200);
+});
+
+publicPlansRoutes.get('/quote', rateLimit('read', 180), async (c) => {
+  const branches = Math.max(1, Math.min(60, Number(c.req.query('branches') ?? '1') || 1));
+  const billingPeriod = c.req.query('billing') === 'annual' ? 'annual' : 'monthly';
+  const db = c.get('db');
+
+  const result = await db.withPlatformTx(async (tx) => {
+    const res = await tx.query<PlanRow>(
+      `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE status = 'active' ORDER BY display_order ASC`,
+    );
+    return quote({
+      plans: res.rows.map(planRowToQuoteInput),
+      branchCount: branches,
+      billingPeriod,
+    });
+  });
+
+  return c.json({ data: result }, 200);
 });
 
 // ============================================================================
@@ -355,6 +401,85 @@ subscriptionRoutes.post(
   },
 );
 
+subscriptionRoutes.get(
+  '/nudges',
+  requireRoles('owner', 'branch_manager'),
+  rateLimit('read', 120),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const db = c.get('db');
+    const nudges = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      return evaluateBillingNudges(tx, sub);
+    });
+    return c.json({ data: nudges }, 200);
+  },
+);
+
+subscriptionRoutes.post(
+  '/nudges/:id/dismiss',
+  requireRoles('owner', 'branch_manager'),
+  requireCsrf,
+  rateLimit('write', 40),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const id = c.req.param('id');
+    const db = c.get('db');
+    const dismissed = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) =>
+      dismissBillingNudge(tx, orgId, id),
+    );
+    return c.json({ data: { dismissed } }, 200);
+  },
+);
+
+subscriptionRoutes.get(
+  '/sms-credits',
+  requireRoles('owner', 'branch_manager'),
+  rateLimit('read', 120),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const db = c.get('db');
+    const data = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+      const balance = await getSmsCreditBalance(tx, orgId);
+      const ledgerRes = await tx.query<{
+        id: string;
+        entry_type: string;
+        credits_delta: number;
+        source_ref: string | null;
+        period_key: string | null;
+        expires_at: Date | null;
+        notes: string | null;
+        created_at: Date;
+      }>(
+        `SELECT id, entry_type, credits_delta, source_ref, period_key, expires_at, notes, created_at
+           FROM sms_credit_ledger
+          WHERE organization_id = $1
+          ORDER BY created_at DESC
+          LIMIT 40`,
+        [orgId],
+      );
+      return {
+        balance,
+        entries: ledgerRes.rows.map((r) => ({
+          id: r.id,
+          entryType: r.entry_type,
+          creditsDelta: r.credits_delta,
+          sourceRef: r.source_ref,
+          periodKey: r.period_key,
+          expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null,
+          notes: r.notes,
+          createdAt: new Date(r.created_at).toISOString(),
+        })),
+      };
+    });
+    return c.json({ data }, 200);
+  },
+);
+
 // ============================================================================
 // Super Admin Routes (/api/v1/admin/subscriptions) — Full Authority
 // ============================================================================
@@ -390,6 +515,41 @@ adminSubscriptionsRoutes.post(
     const input = upsertSubscriptionPlanSchema.parse(await c.req.json());
 
     const saved = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      // Validate G1–G7 pricing guard rules against the prospective active catalog
+      if (input.status === 'active' && input.isPrimaryTier && input.monthlyPriceCentavos !== null && input.monthlyPriceCentavos !== undefined) {
+        const curPlansRes = await tx.query<PlanRow>(
+          `SELECT ${PLAN_SELECT_COLS} FROM subscription_plans WHERE status = 'active' AND is_primary_tier = true`,
+        );
+        const candidate: QuotePlanInput = {
+          code: input.code,
+          name: input.name,
+          monthlyPriceCentavos: input.monthlyPriceCentavos,
+          annualPriceCentavos: input.annualPriceCentavos ?? null,
+          includedBranches: input.includedBranches,
+          maxBranches: input.maxBranches ?? null,
+          extraBranchTiers: input.extraBranchTiers ?? (input.additionalBranchPriceCentavos ? [{ fromBranch: input.includedBranches + 1, toBranch: input.maxBranches ?? null, monthlyCentavos: input.additionalBranchPriceCentavos }] : []),
+          perExtraBranch: input.perExtraBranch ?? { seats: 0, storageBytes: 0, smsCredits: 0 },
+          maxStaff: input.maxStaff ?? 0,
+          includedStorageBytes: input.includedStorageBytes ?? (input.maxStorageMb ?? 0) * 1024 * 1024,
+          maxMembers: input.maxMembers ?? 0,
+          smsMonthlyAllowance: input.smsMonthlyAllowance ?? 0,
+          annualMonthsFree: input.annualMonthsFree ?? 2,
+          status: 'active',
+        };
+        const prospective = [
+          ...curPlansRes.rows.filter((r) => r.code !== input.code).map(planRowToQuoteInput),
+          candidate,
+        ];
+        const guard = validatePricingGuards(prospective);
+        if (!guard.ok) {
+          throw new AppError(
+            400,
+            'PRICING_GUARD_VIOLATION',
+            `Plan edit rejected by pricing guard rules: ${guard.violations.map((v) => `${v.rule}: ${v.message}`).join(' | ')}`,
+          );
+        }
+      }
+
       const res = await tx.query<PlanRow>(
         `INSERT INTO subscription_plans (
            code, name, description, monthly_price_centavos, annual_price_centavos,
@@ -1122,21 +1282,21 @@ adminSubscriptionsRoutes.post(
         ],
       );
 
-      await tx.query(
-        `INSERT INTO subscription_billing_records (
-           organization_id, subscription_id, record_type, amount_centavos,
-           currency_code, status, provider_name, external_ref, notes, recorded_by
-         ) VALUES ($1, $2, 'payment', $3, $4, 'paid', 'manual_placeholder', $5, $6, $7)`,
-        [
-          orgId,
-          prev.id,
-          input.amountCentavos,
-          prev.plan.currencyCode,
-          input.paymentReference,
-          `Manual payment confirmed by Super Admin: ${input.reason}`,
-          auth.userId,
-        ],
-      );
+      await billingProvider.recordEntry(tx, {
+        organizationId: orgId,
+        subscriptionId: prev.id,
+        recordType: 'payment',
+        amountCentavos: input.amountCentavos,
+        currencyCode: prev.plan.currencyCode,
+        status: 'paid',
+        paymentMethod: 'manual_transfer',
+        externalRef: input.paymentReference,
+        notes: `Manual payment confirmed by Super Admin: ${input.reason}`,
+        periodStart: now,
+        periodEnd,
+        priceVersion: prev.plan.priceVersion ?? 1,
+        recordedBy: auth.userId,
+      });
 
       await recordSubscriptionHistory(tx, {
         organizationId: orgId,
@@ -1231,24 +1391,18 @@ adminSubscriptionsRoutes.post(
 
     const recordId = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
       const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
-      const res = await tx.query<{ id: string }>(
-        `INSERT INTO subscription_billing_records (
-           organization_id, subscription_id, record_type, amount_centavos,
-           currency_code, status, provider_name, external_ref, notes, recorded_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, 'manual_placeholder', $7, $8, $9)
-         RETURNING id`,
-        [
-          orgId,
-          sub.id,
-          input.recordType,
-          input.amountCentavos,
-          input.currencyCode,
-          input.status,
-          input.externalRef ?? null,
-          input.notes ?? null,
-          auth.userId,
-        ],
-      );
+      const billed = await billingProvider.recordEntry(tx, {
+        organizationId: orgId,
+        subscriptionId: sub.id,
+        recordType: input.recordType,
+        amountCentavos: input.amountCentavos,
+        currencyCode: input.currencyCode,
+        status: input.status,
+        externalRef: input.externalRef ?? null,
+        notes: input.notes ?? null,
+        priceVersion: sub.plan.priceVersion ?? 1,
+        recordedBy: auth.userId,
+      });
       await writeAuditEvent(tx, {
         organizationId: orgId,
         isPlatformEvent: true,
@@ -1256,11 +1410,17 @@ adminSubscriptionsRoutes.post(
         actorRole: 'super_admin',
         action: 'super_admin.subscription_billing_recorded',
         entityType: 'subscription_billing_record',
-        entityId: res.rows[0]!.id,
-        afterJson: { recordType: input.recordType, amountCentavos: input.amountCentavos, status: input.status },
+        entityId: billed.recordId,
+        afterJson: {
+          recordType: input.recordType,
+          amountCentavos: input.amountCentavos,
+          status: input.status,
+          invoiceNumber: billed.invoiceNumber,
+          receiptNumber: billed.receiptNumber,
+        },
         requestId,
       });
-      return res.rows[0]!.id;
+      return billed.recordId;
     });
 
     return c.json({ data: { id: recordId } }, 201);
