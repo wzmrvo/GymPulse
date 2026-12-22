@@ -840,3 +840,15 @@ financeRoutes.get('/reports', requireRoles('owner', 'branch_manager'), rateLimit
 
   return c.json({ data: report }, 200);
 });
+
+/**
+ * Payment records are immutable financial history (Stage A data governance).
+ * Corrections MUST use refunds or financial adjustments — never DELETE.
+ */
+financeRoutes.delete('/payments/:id', requireRoles('owner', 'branch_manager', 'staff'), requireCsrf, rateLimit('write', 30), async () => {
+  throw new AppError(
+    403,
+    'PAYMENT_DELETE_FORBIDDEN',
+    'Payment records cannot be deleted. Issue a refund or record a financial adjustment to preserve the audit trail.',
+  );
+});

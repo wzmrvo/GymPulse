@@ -15,3 +15,5 @@ export { staffRoutes } from './staff.routes.js';
 export { auditRoutes } from './audit.routes.js';
 export { adminRoutes, supportRoutes } from './admin.routes.js';
 export { controlPlaneRoutes } from './control-plane.routes.js';
+export { accessProfilesRoutes } from './access-profiles.routes.js';
+export { dataGovernanceRoutes, adminCostRoutes } from './governance.routes.js';

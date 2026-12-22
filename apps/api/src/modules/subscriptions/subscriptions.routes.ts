@@ -550,6 +550,16 @@ adminSubscriptionsRoutes.post(
         }
       }
 
+      const nextExtraTiers =
+        input.extraBranchTiers ??
+        (input.additionalBranchPriceCentavos !== null && input.additionalBranchPriceCentavos !== undefined
+          ? [{ fromBranch: input.includedBranches + 1, toBranch: input.maxBranches ?? null, monthlyCentavos: input.additionalBranchPriceCentavos }]
+          : []);
+      const nextPerExtra = input.perExtraBranch ?? { seats: 0, storageBytes: 0, smsCredits: 0 };
+      const nextStorageBytes =
+        input.includedStorageBytes ??
+        (input.maxStorageMb !== null && input.maxStorageMb !== undefined ? input.maxStorageMb * 1024 * 1024 : null);
+
       const res = await tx.query<PlanRow>(
         `INSERT INTO subscription_plans (
            code, name, description, monthly_price_centavos, annual_price_centavos,
@@ -558,13 +568,16 @@ adminSubscriptionsRoutes.post(
            max_members, analytics_tier, support_level, support_sla_label,
            sms_monthly_allowance, max_custom_roles, max_active_promo_codes,
            max_winback_automations, audit_log_retention_days,
+           extra_branch_tiers_json, per_extra_branch_json, included_storage_bytes,
+           report_history_months, profile_limit, annual_months_free, price_version,
            badge_label, badge_color, badge_public_visible,
            display_order, is_primary_tier, pricing_status, grandfather_existing,
            entitlements_json, trial_days, is_proposed_default, status, updated_at
          ) VALUES (
            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
            $13, $14, $15, $16, $17, $18, $19, $20, $21,
-           $22, $23, $24, $25, $26, $27, $28, $29::jsonb, $30, false, $31, now()
+           $22::jsonb, $23::jsonb, $24, $25, $26, $27, 1,
+           $28, $29, $30, $31, $32, $33, $34, $35::jsonb, $36, false, $37, now()
          )
          ON CONFLICT (code) DO UPDATE SET
            name = EXCLUDED.name,
@@ -587,6 +600,19 @@ adminSubscriptionsRoutes.post(
            max_active_promo_codes = EXCLUDED.max_active_promo_codes,
            max_winback_automations = EXCLUDED.max_winback_automations,
            audit_log_retention_days = EXCLUDED.audit_log_retention_days,
+           extra_branch_tiers_json = EXCLUDED.extra_branch_tiers_json,
+           per_extra_branch_json = EXCLUDED.per_extra_branch_json,
+           included_storage_bytes = EXCLUDED.included_storage_bytes,
+           report_history_months = EXCLUDED.report_history_months,
+           profile_limit = EXCLUDED.profile_limit,
+           annual_months_free = EXCLUDED.annual_months_free,
+           price_version = CASE
+             WHEN subscription_plans.monthly_price_centavos IS DISTINCT FROM EXCLUDED.monthly_price_centavos
+               OR subscription_plans.annual_price_centavos IS DISTINCT FROM EXCLUDED.annual_price_centavos
+               OR subscription_plans.extra_branch_tiers_json IS DISTINCT FROM EXCLUDED.extra_branch_tiers_json
+             THEN subscription_plans.price_version + 1
+             ELSE subscription_plans.price_version
+           END,
            badge_label = EXCLUDED.badge_label,
            badge_color = EXCLUDED.badge_color,
            badge_public_visible = EXCLUDED.badge_public_visible,
@@ -622,6 +648,12 @@ adminSubscriptionsRoutes.post(
           input.maxActivePromoCodes ?? null,
           input.maxWinbackAutomations ?? null,
           input.auditLogRetentionDays ?? null,
+          JSON.stringify(nextExtraTiers),
+          JSON.stringify(nextPerExtra),
+          nextStorageBytes,
+          input.reportHistoryMonths ?? null,
+          input.profileLimit ?? null,
+          input.annualMonthsFree ?? 2,
           input.badgeLabel ?? input.name,
           input.badgeColor ?? '#0066FF',
           input.badgePublicVisible,

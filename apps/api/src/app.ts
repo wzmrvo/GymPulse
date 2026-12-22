@@ -7,10 +7,13 @@ import { logEvent } from './lib/logger.js';
 import { MemoryRateLimiter, type RateLimiter } from './lib/rate-limit.js';
 import { securityHeaders } from './middleware/security-headers.js';
 import {
+  accessProfilesRoutes,
+  adminCostRoutes,
   adminRoutes,
   auditRoutes,
   authRoutes,
   controlPlaneRoutes,
+  dataGovernanceRoutes,
   maintenanceGuard,
   staffRoutes,
   supportRoutes,
@@ -169,6 +172,9 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   v1.route('/admin/subscriptions', adminSubscriptionsRoutes);
   v1.route('/admin/gymrank', adminGymRankRoutes);
   v1.route('/admin/learning-guides', adminLearningRoutes);
+  v1.route('/admin/cost-to-serve', adminCostRoutes);
+  v1.route('/access-profiles', accessProfilesRoutes);
+  v1.route('/data-governance', dataGovernanceRoutes);
   v1.route('/admin', controlPlaneRoutes);
 
   // M7 Unified Brands, Public Gym Profiles & Verification

@@ -1,0 +1,499 @@
+import { BYTES_PER_GB, bytesToGb } from '@gympulse/shared';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { AppEnv } from '../../context.js';
+import { AppError } from '../../lib/errors.js';
+import { requireAuth } from '../../middleware/auth.js';
+import { requireCsrf } from '../../middleware/csrf.js';
+import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
+import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
+import { getOrgSubscriptionAndEntitlements } from '../subscriptions/index.js';
+import { requireAdminPermission } from './admin-rbac.service.js';
+import { writeAuditEvent } from './audit.service.js';
+import { getConfig } from './config-engine.service.js';
+
+export const dataGovernanceRoutes = new Hono<AppEnv>();
+export const adminCostRoutes = new Hono<AppEnv>();
+
+dataGovernanceRoutes.use('*', requireAuth, rejectClientTenantOverride);
+adminCostRoutes.use('*', requireAuth, requireAdminPermission('analytics.read'));
+
+const reasonSchema = z.object({ reason: z.string().trim().min(5).max(400) }).strict();
+
+const permanentDeleteMemberSchema = z
+  .object({
+    confirmation: z.literal('DELETE'),
+    countdownStartedAt: z.string().datetime(),
+    reason: z.string().trim().min(10).max(400),
+  })
+  .strict();
+
+const erasureRequestSchema = z
+  .object({
+    memberId: z.string().uuid().nullable().optional(),
+    requestedByName: z.string().trim().min(2).max(120),
+    reason: z.string().trim().min(5).max(500).optional(),
+  })
+  .strict();
+
+dataGovernanceRoutes.get('/overview', requireRoles('owner', 'branch_manager'), rateLimit('read', 120), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const db = c.get('db');
+
+  const data = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const sub = await getOrgSubscriptionAndEntitlements(tx, orgId, false);
+    const byType = await tx.query<{ entity_type: string; bytes: string; cnt: string }>(
+      `SELECT entity_type, COALESCE(sum(size_bytes), 0)::text AS bytes, count(*)::text AS cnt
+         FROM stored_files
+        WHERE organization_id = $1 AND deleted_at IS NULL
+        GROUP BY entity_type`,
+      [orgId],
+    );
+    const delMembers = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM members WHERE organization_id = $1 AND deleted_at IS NOT NULL`,
+      [orgId],
+    );
+    const delFiles = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM stored_files WHERE organization_id = $1 AND deleted_at IS NOT NULL`,
+      [orgId],
+    );
+    const delAttendance = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM attendance_sessions WHERE organization_id = $1 AND deleted_at IS NOT NULL`,
+      [orgId],
+    );
+    const erasures = await tx.query(
+      `SELECT id, member_id, requested_by_name, reason, status, operation_id, requested_at
+         FROM member_erasure_requests
+        WHERE organization_id = $1
+        ORDER BY requested_at DESC
+        LIMIT 20`,
+      [orgId],
+    );
+
+    const usedBytes = sub.usage.storageBytes?.used ?? 0;
+    const limitBytes = sub.usage.storageBytes?.limit ?? null;
+    const remainingBytes = limitBytes !== null ? Math.max(0, limitBytes - usedBytes) : null;
+    const usedPct = limitBytes && limitBytes > 0 ? Math.min(100, Math.round((usedBytes / limitBytes) * 1000) / 10) : 0;
+
+    return {
+      storage: {
+        usedBytes,
+        limitBytes,
+        remainingBytes,
+        usedGb: bytesToGb(usedBytes),
+        limitGb: limitBytes !== null ? bytesToGb(limitBytes) : null,
+        remainingGb: remainingBytes !== null ? bytesToGb(remainingBytes) : null,
+        usedPct,
+        alertLevel: sub.usage.storageAlertLevel,
+        breakdown: byType.rows.map((r) => ({
+          category: r.entity_type,
+          bytes: Number(r.bytes),
+          gb: bytesToGb(Number(r.bytes)),
+          count: Number(r.cnt),
+        })),
+      },
+      deletedItemsCount: {
+        members: Number(delMembers.rows[0]?.cnt ?? '0'),
+        files: Number(delFiles.rows[0]?.cnt ?? '0'),
+        attendance: Number(delAttendance.rows[0]?.cnt ?? '0'),
+      },
+      erasureRequests: erasures.rows,
+      legalNote: 'NEEDS_LEGAL_REVIEW: Data retention and erasure timelines require formal legal counsel sign-off.',
+    };
+  });
+
+  return c.json({ data }, 200);
+});
+
+dataGovernanceRoutes.get('/deleted-items', requireRoles('owner', 'branch_manager'), rateLimit('read', 120), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const db = c.get('db');
+
+  const data = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const members = await tx.query(
+      `SELECT id, gym_id, full_name, deleted_at, delete_reason
+         FROM members
+        WHERE organization_id = $1 AND deleted_at IS NOT NULL
+        ORDER BY deleted_at DESC LIMIT 50`,
+      [orgId],
+    );
+    const files = await tx.query(
+      `SELECT id, entity_type, mime_type, size_bytes, deleted_at
+         FROM stored_files
+        WHERE organization_id = $1 AND deleted_at IS NOT NULL
+        ORDER BY deleted_at DESC LIMIT 50`,
+      [orgId],
+    );
+    const attendance = await tx.query(
+      `SELECT id, member_id, branch_id, check_in_at, deleted_at, delete_reason
+         FROM attendance_sessions
+        WHERE organization_id = $1 AND deleted_at IS NOT NULL
+        ORDER BY deleted_at DESC LIMIT 50`,
+      [orgId],
+    );
+    return { members: members.rows, files: files.rows, attendance: attendance.rows };
+  });
+
+  return c.json({ data }, 200);
+});
+
+// Soft-delete & restore: Members
+dataGovernanceRoutes.post('/members/:id/soft-delete', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const input = reasonSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+  const opId = `op_${crypto.randomUUID()}`;
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE members
+          SET deleted_at = now(), deleted_by = $3, delete_reason = $4, status = 'archived', updated_at = now()
+        WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL
+        RETURNING id`,
+      [orgId, id, auth.userId, input.reason],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Active member not found');
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.member_soft_deleted',
+      entityType: 'member',
+      entityId: id,
+      reason: input.reason,
+      afterJson: { operationId: opId, reclaimedStorage: false },
+      requestId,
+    });
+  });
+  return c.json({ data: { operationId: opId, softDeleted: true } }, 200);
+});
+
+dataGovernanceRoutes.post('/members/:id/restore', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE members
+          SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, status = 'active', updated_at = now()
+        WHERE organization_id = $1 AND id = $2 AND deleted_at IS NOT NULL AND anonymized_at IS NULL
+        RETURNING id`,
+      [orgId, id],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Restorable member not found');
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.member_restored',
+      entityType: 'member',
+      entityId: id,
+      requestId,
+    });
+  });
+  return c.json({ data: { restored: true } }, 200);
+});
+
+// Single-item permanent anonymization (keeps financial transactions intact!)
+dataGovernanceRoutes.post('/members/:id/anonymize-permanent', requireRoles('owner'), requireCsrf, rateLimit('write', 15), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const input = permanentDeleteMemberSchema.parse(await c.req.json());
+  const elapsedMs = Date.now() - new Date(input.countdownStartedAt).getTime();
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 5_000) {
+    throw new AppError(400, 'COUNTDOWN_NOT_ELAPSED', 'Please wait for the 5-second safety countdown to complete before confirming permanent anonymization.');
+  }
+
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+  const opId = `op_${crypto.randomUUID()}`;
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const holdRes = await tx.query(
+      `SELECT 1 FROM legal_holds WHERE (organization_id = $1 OR organization_id IS NULL) AND status = 'active' LIMIT 1`,
+      [orgId],
+    );
+    if (holdRes.rows[0]) {
+      throw new AppError(409, 'LEGAL_HOLD_ACTIVE', 'Permanent deletion is blocked by an active legal hold.');
+    }
+    const upd = await tx.query(
+      `UPDATE members
+          SET full_name = 'Deleted Member',
+              normalized_name = 'deleted member',
+              phone_e164 = NULL,
+              notes = NULL,
+              sms_consent = false,
+              status = 'archived',
+              deleted_at = COALESCE(deleted_at, now()),
+              deleted_by = $3,
+              delete_reason = $4,
+              anonymized_at = now(),
+              updated_at = now()
+        WHERE organization_id = $1 AND id = $2
+        RETURNING id`,
+      [orgId, id, auth.userId, input.reason],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    await tx.query(
+      `UPDATE member_qr_tokens SET status = 'revoked' WHERE organization_id = $1 AND member_id = $2`,
+      [orgId, id],
+    );
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.member_anonymized_permanent',
+      entityType: 'member',
+      entityId: id,
+      reason: input.reason,
+      afterJson: { operationId: opId, transactionsPreserved: true },
+      requestId,
+    });
+  });
+
+  return c.json({ data: { operationId: opId, anonymized: true, transactionsPreserved: true } }, 200);
+});
+
+// Soft-delete & restore: Files
+dataGovernanceRoutes.post('/files/:id/soft-delete', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const input = reasonSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE stored_files SET deleted_at = now() WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING id`,
+      [orgId, id],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'File not found');
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.file_soft_deleted',
+      entityType: 'stored_file',
+      entityId: id,
+      reason: input.reason,
+      requestId,
+    });
+  });
+  return c.json({ data: { softDeleted: true } }, 200);
+});
+
+dataGovernanceRoutes.post('/files/:id/restore', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const db = c.get('db');
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE stored_files SET deleted_at = NULL WHERE organization_id = $1 AND id = $2 AND deleted_at IS NOT NULL RETURNING id`,
+      [orgId, id],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Deleted file not found');
+  });
+  return c.json({ data: { restored: true } }, 200);
+});
+
+// Soft-delete & restore: Attendance
+dataGovernanceRoutes.post('/attendance/:id/soft-delete', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const input = reasonSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE attendance_sessions SET deleted_at = now(), deleted_by = $3, delete_reason = $4
+        WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL RETURNING id`,
+      [orgId, id, auth.userId, input.reason],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Attendance record not found');
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.attendance_soft_deleted',
+      entityType: 'attendance_session',
+      entityId: id,
+      reason: input.reason,
+      requestId,
+    });
+  });
+  return c.json({ data: { softDeleted: true } }, 200);
+});
+
+dataGovernanceRoutes.post('/attendance/:id/restore', requireRoles('owner'), requireCsrf, rateLimit('write', 40), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const id = c.req.param('id');
+  const db = c.get('db');
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const upd = await tx.query(
+      `UPDATE attendance_sessions SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL
+        WHERE organization_id = $1 AND id = $2 AND deleted_at IS NOT NULL RETURNING id`,
+      [orgId, id],
+    );
+    if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Deleted attendance record not found');
+  });
+  return c.json({ data: { restored: true } }, 200);
+});
+
+// Member Erasure Requests (Stage A; NEEDS_LEGAL_REVIEW)
+dataGovernanceRoutes.post('/erasure-requests', requireRoles('owner'), requireCsrf, rateLimit('write', 20), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const input = erasureRequestSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const opId = `erasure_${crypto.randomUUID()}`;
+  const requestId = c.get('requestId');
+
+  const row = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const ins = await tx.query(
+      `INSERT INTO member_erasure_requests (
+         organization_id, member_id, requested_by_name, reason, status, operation_id
+       ) VALUES ($1, $2, $3, $4, 'pending', $5)
+       RETURNING *`,
+      [orgId, input.memberId ?? null, input.requestedByName, input.reason ?? null, opId],
+    );
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.erasure_request_logged',
+      entityType: 'member_erasure_request',
+      entityId: ins.rows[0]!.id,
+      afterJson: { operationId: opId, marker: 'NEEDS_LEGAL_REVIEW' },
+      requestId,
+    });
+    return ins.rows[0]!;
+  });
+
+  return c.json({ data: row }, 201);
+});
+
+// Organization closure request ONLY (never executes permanent org deletion in Stage A!)
+dataGovernanceRoutes.post('/organization-closure-request', requireRoles('owner'), requireCsrf, rateLimit('write', 5), async (c) => {
+  const auth = c.get('auth');
+  const orgId = requireTenantOrg(auth);
+  const input = reasonSchema.parse(await c.req.json());
+  const db = c.get('db');
+  const requestId = c.get('requestId');
+
+  await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    await tx.query(
+      `UPDATE organizations
+          SET lifecycle_status = 'pending_deletion',
+              closure_requested_at = now(),
+              closure_reason = $2,
+              updated_at = now()
+        WHERE id = $1`,
+      [orgId, input.reason],
+    );
+    await writeAuditEvent(tx, {
+      organizationId: orgId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      action: 'governance.org_closure_requested',
+      entityType: 'organization',
+      entityId: orgId,
+      reason: input.reason,
+      afterJson: { lifecycleStatus: 'pending_deletion', permanentDeletionExecuted: false },
+      requestId,
+    });
+  });
+
+  return c.json({ data: { lifecycleStatus: 'pending_deletion', permanentDeletionExecuted: false } }, 200);
+});
+
+// ============================================================================
+// P1: Super Admin Cost-to-Serve Metering & Margin View
+// ============================================================================
+adminCostRoutes.get('/', rateLimit('read', 60), async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+
+  const rows = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+    const unitCosts = await getConfig<{
+      smsCentavosPerMessage: number;
+      storageCentavosPerGbMonth: number;
+      apiCentavosPer10kRequests: number;
+      dbCentavosPerHour: number;
+      highCostAlertPct: number;
+    }>(tx, 'cost_to_serve.unit_costs', {
+      smsCentavosPerMessage: 65,
+      storageCentavosPerGbMonth: 250,
+      apiCentavosPer10kRequests: 50,
+      dbCentavosPerHour: 100,
+      highCostAlertPct: 40,
+    });
+
+    const orgsRes = await tx.query<{
+      organization_id: string;
+      organization_name: string;
+      plan_code: string;
+      plan_name: string;
+      monthly_price_centavos: string | null;
+      storage_bytes: string;
+      sms_sent: string;
+    }>(
+      `SELECT o.id AS organization_id, o.name AS organization_name,
+              sp.code AS plan_code, sp.name AS plan_name,
+              sp.monthly_price_centavos::text,
+              COALESCE((SELECT sum(sf.size_bytes) FROM stored_files sf WHERE sf.organization_id = o.id AND sf.deleted_at IS NULL), 0)::text AS storage_bytes,
+              COALESCE((SELECT sum(abs(sl.credits_delta)) FROM sms_credit_ledger sl WHERE sl.organization_id = o.id AND sl.entry_type = 'debit' AND sl.created_at >= date_trunc('month', now())), 0)::text AS sms_sent
+         FROM organizations o
+         JOIN organization_subscriptions os ON os.organization_id = o.id
+         JOIN subscription_plans sp ON sp.id = os.plan_id
+        ORDER BY o.created_at DESC
+        LIMIT 100`,
+    );
+
+    return {
+      unitCosts,
+      organizations: orgsRes.rows.map((r) => {
+        const revenueCentavos = Number(r.monthly_price_centavos ?? '0');
+        const smsSent = Number(r.sms_sent);
+        const storageGb = Number(r.storage_bytes) / BYTES_PER_GB;
+        const estimatedCostCentavos = Math.round(
+          smsSent * unitCosts.smsCentavosPerMessage + storageGb * unitCosts.storageCentavosPerGbMonth,
+        );
+        const costToPricePct =
+          revenueCentavos > 0
+            ? Math.round((estimatedCostCentavos / revenueCentavos) * 1000) / 10
+            : 0;
+        return {
+          organizationId: r.organization_id,
+          organizationName: r.organization_name,
+          planCode: r.plan_code,
+          planName: r.plan_name,
+          revenueCentavos,
+          smsSent,
+          storageGb: Math.round(storageGb * 100) / 100,
+          estimatedCostCentavos,
+          marginCentavos: revenueCentavos - estimatedCostCentavos,
+          costToPricePct,
+          flaggedHighCost: costToPricePct >= unitCosts.highCostAlertPct,
+        };
+      }),
+    };
+  });
+
+  return c.json({ data: rows }, 200);
+});
