@@ -1,7 +1,7 @@
-import { Lock, LogIn } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, LogIn } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BrandLogo } from '../components/BrandLogo';
+import { AuthSplitLayout } from '../components/AuthSplitLayout';
 import { PasswordInput } from '../components/PasswordInput';
 import { ErrorBanner } from '../components/StateViews';
 import { useAuth } from '../context/AuthContext';
@@ -30,62 +30,69 @@ export function LoginPage() {
   };
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <div style={{ marginBottom: 14 }}>
-          <BrandLogo variant="light" size={40} subtitle="FITNESS OPERATIONS SaaS" motion="reveal" />
+    <AuthSplitLayout
+      heroTitleWhite="Your gym operations."
+      heroTitleAccent="Controlled at every step."
+      heroSubtitle="One trusted workspace to manage members, QR attendance, finance, multi-branch teams, and platform governance."
+      topLeft={
+        <Link to="/pricing" className="auth-top-link">
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>Plans & Pricing</span>
+        </Link>
+      }
+      topRight={
+        <Link to="/gyms" className="auth-top-link auth-top-link-muted">
+          <span>Gym Directory</span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      }
+      formIcon={LogIn}
+      formEyebrow="WORKSPACE SIGN IN"
+      formTitle="Sign in to GYMPULSE"
+      formSubtitle="Enter your account credentials to open your gym organization or Super Admin console."
+    >
+      <ErrorBanner message={error} />
+
+      <form className="auth-form" onSubmit={handleSubmit}>
+        <div className="field">
+          <label htmlFor="login-email">Email Address</label>
+          <input
+            id="login-email"
+            type="email"
+            required
+            autoComplete="email"
+            placeholder="you@yourgym.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
         </div>
-        <p className="page-subtitle" style={{ marginBottom: 22 }}>
-          Sign in to manage your gym organization or platform console.
-        </p>
 
-        <ErrorBanner message={error} />
-
-        <form className="form-grid" onSubmit={handleSubmit}>
-          <div className="field">
-            <label htmlFor="login-email">Email</label>
-            <input
-              id="login-email"
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="you@yourgym.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="login-password">Password</label>
-            <PasswordInput
-              id="login-password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-          <button type="submit" className="btn btn-primary" style={{ marginTop: 4 }} disabled={submitting}>
-            <LogIn size={16} aria-hidden="true" />
-            <span>{submitting ? 'Signing in...' : 'Sign In'}</span>
-          </button>
-        </form>
-
-        <p style={{ marginTop: 18, marginBottom: 0, fontSize: '0.88rem', color: 'var(--slate-600)', textAlign: 'center' }}>
-          New gym owner?{' '}
-          <Link to="/register" style={{ fontWeight: 600 }}>
-            Register your gym organization
-          </Link>
-          {' · '}
-          <Link to="/pricing" style={{ fontWeight: 600 }}>
-            Plans & Pricing
-          </Link>
-        </p>
-
-        <div className="auth-trust-row">
-          <Lock size={13} aria-hidden="true" />
-          <span>Tenant-isolated sessions · PostgreSQL FORCE RLS</span>
+        <div className="field">
+          <label htmlFor="login-password">Password</label>
+          <PasswordInput
+            id="login-password"
+            required
+            autoComplete="current-password"
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
         </div>
+
+        <button type="submit" className="btn auth-btn-primary" disabled={submitting}>
+          <LogIn size={16} aria-hidden="true" />
+          <span>{submitting ? 'Signing in...' : 'Sign In & Enter Workspace'}</span>
+        </button>
+      </form>
+
+      <div className="auth-divider">
+        <span>New gym owner?</span>
       </div>
-    </div>
+
+      <Link to="/register" className="auth-secondary-action">
+        <Building2 size={15} aria-hidden="true" />
+        <span>Sign Up & Create Gym Organization</span>
+      </Link>
+    </AuthSplitLayout>
   );
 }
