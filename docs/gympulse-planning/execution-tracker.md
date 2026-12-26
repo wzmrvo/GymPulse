@@ -31,11 +31,11 @@
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 2.1 Payment provider interface (`createPayment`, `verifyWebhook`, `getStatus`, `refund`) + fixture QR Ph fake | Not implemented | Gated on Phase 1 |
-| 2.2 Verified webhook receiver + event idempotency table | Not implemented | Gated on Phase 1 |
-| 2.3 Installments (weekly/biweekly/monthly/custom, oldest-due-first, rounding remainder, refund reversal) | Not implemented | Gated on Phase 1 |
-| 2.4 Gross/fee/net, settlement record, branch summary, reconciliation job | Not implemented | Gated on Phase 1 |
-| 2.5 Finance invariant tests | Not implemented | Gated on Phase 1 |
+| 2.1 Payment provider interface (`createPayment`, `verifyWebhook`, `getStatus`, `refund`) + fixture QR Ph fake | Implemented and verified | `apps/api/src/providers/payment-gateway.ts` (`FixtureQrPhProvider` with HMAC-SHA256 + 300s timestamp tolerance). Real PayMongo/Xendit adapter: `Blocked by external dependency` (merchant creds/secrets not provided). |
+| 2.2 Verified webhook receiver + event idempotency table | Implemented and verified | `payment_webhook_events` (migration `0021`, FORCE RLS) + `POST /api/v1/webhooks/payments/qrph_fixture` running inside `withTenantTx`. Tested invalid signature (`401`), stale timestamp (`401`), valid confirm + fee/net, and duplicate replay (`replayed: true`). |
+| 2.3 Installments (weekly/biweekly/monthly/custom, oldest-due-first, rounding remainder, refund reversal) | Implemented and verified | `packages/shared/src/installments.ts` + `installment_plans`, `installment_items`, `payment_allocations` (migration `0021`, FORCE RLS, append-only reversals). Late fees fixed at `0` (`Requires owner decision`). |
+| 2.4 Gross/fee/net, settlement record, branch summary, reconciliation job | Implemented and verified | `member_payments` additive columns (`provider_name`, `provider_fee_centavos`, `net_settlement_centavos`), `payment_settlements`, `reconciliation_exceptions`, `GET /finance/settlements`, `POST /finance/reconcile`. |
+| 2.5 Finance invariant tests | Implemented and verified | `tests/unit/finance-engine-v5.test.ts` (7/7) + `tests/rls/v5-phase2-finance.test.ts` (3/3 real PostgreSQL); total unit tests 43/43, `typecheck=0`, `lint:boundaries=0`, `build=0`. |
 
 ## Phase 3: SMS and Notifications (P1)
 

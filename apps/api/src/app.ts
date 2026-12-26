@@ -28,7 +28,7 @@ import {
 } from './modules/analytics/index.js';
 import { accessDecisionRoutes, attendanceRoutes, kioskRoutes } from './modules/attendance/index.js';
 import { branchesRoutes, branchRequestsRoutes } from './modules/branches/index.js';
-import { financeRoutes } from './modules/finance/index.js';
+import { financeRoutes, paymentWebhookRoutes, v5FinanceRoutes } from './modules/finance/index.js';
 import { adminGymRankRoutes, gymrankRoutes } from './modules/gymrank/index.js';
 import { filesRoutes, memberImportRoutes, membersRoutes } from './modules/members/index.js';
 import { freezesRoutes, membershipsRoutes, plansRoutes } from './modules/memberships/index.js';
@@ -185,6 +185,8 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
 
   // M3 Money, Reminders & Minimal Owner Dashboard
   v1.route('/finance', financeRoutes);
+  v1.route('/finance', v5FinanceRoutes);
+  v1.route('/webhooks/payments', paymentWebhookRoutes);
   v1.route('/notifications', notificationsRoutes);
   v1.route('/dashboard', dashboardRoutes);
   v1.route('/help', helpRoutes);
