@@ -789,7 +789,7 @@ export function DataManagementPage() {
           <div className="modal-card" style={{ maxWidth: 460 }}>
             <h3 id="closure-modal-title" style={{ marginTop: 0 }}>Request Organization Closure</h3>
             <p style={{ fontSize: '0.84rem', color: 'var(--slate-600)' }}>
-              Submitting this marks your workspace for review. No tenant data is deleted by this action.
+              Submitting this marks your workspace for review. No gym records are deleted by this action.
             </p>
             <form onSubmit={(e) => void handleOrgClosureRequest(e)} className="form-grid" style={{ gap: 10 }}>
               <div className="field">

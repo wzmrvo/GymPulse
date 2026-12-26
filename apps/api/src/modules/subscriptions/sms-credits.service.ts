@@ -112,6 +112,44 @@ export async function debitSmsCreditsAtomic(
   return { ok: true, balanceAfter: balance - amount, alreadyDebited: false };
 }
 
+/**
+ * Refunds previously debited SMS credits when provider delivery fails or throws.
+ * Idempotent via `idempotencyKey` so duplicate retries can never over-credit.
+ */
+export async function refundSmsCreditsAtomic(
+  tx: DbQueryClient,
+  args: {
+    orgId: string;
+    credits: number;
+    sourceRef: string;
+    idempotencyKey: string;
+    actorUserId?: string | null;
+    notes?: string | null;
+  },
+): Promise<number> {
+  const amount = Math.max(1, Math.floor(args.credits));
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`sms_ledger:${args.orgId}`]);
+
+  await tx.query(
+    `INSERT INTO sms_credit_ledger (
+       organization_id, entry_type, credits_delta, source_ref, period_key,
+       notes, actor_user_id, idempotency_key
+     ) VALUES ($1, 'adjustment', $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (organization_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
+    [
+      args.orgId,
+      amount,
+      args.sourceRef,
+      currentPeriodKey(),
+      args.notes ?? `Automatic refund for failed SMS delivery (+${amount} credit)`,
+      args.actorUserId ?? null,
+      args.idempotencyKey,
+    ],
+  );
+
+  return getSmsCreditBalance(tx, args.orgId);
+}
+
 export async function grantSmsPackCredits(
   tx: DbQueryClient,
   args: {

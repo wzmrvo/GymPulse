@@ -219,7 +219,7 @@ export function RelationshipsPage() {
             <span>Franchise & Scoped Reporting</span>
           </h1>
           <p className="page-subtitle">
-            Explicit, revocable, aggregate-only reporting between independent organizations. Zero tenant merging and zero member PII shared.
+            Explicit, revocable, summary-only reporting between independent businesses. Each business stays completely separate and no personal member details are shared.
           </p>
         </div>
         <StatusChip tone="info" icon={ShieldCheck} label="Consent Required" />
@@ -494,7 +494,7 @@ export function RelationshipsPage() {
       <ConfirmDialog
         open={Boolean(revokeTarget)}
         title="Revoke Relationship & Sharing?"
-        description={`Immediately revoke access for "${revokeTarget?.direction === 'parent' ? revokeTarget?.childOrgName : revokeTarget?.parentOrgName}"? No tenant data will be deleted.`}
+        description={`Immediately revoke access for "${revokeTarget?.direction === 'parent' ? revokeTarget?.childOrgName : revokeTarget?.parentOrgName}"? No gym records will be deleted.`}
         confirmLabel="Revoke Access"
         danger
         busy={busy}

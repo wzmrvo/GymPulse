@@ -242,12 +242,24 @@ kioskRoutes.post('/:token/check-in', rateLimit('qr_scan', 60), async (c) => {
         );
       }
       memberId = resolved.memberId;
-      const mRes = await tx.query<{ gym_id: string; full_name: string }>(
-        `SELECT gym_id, full_name FROM members WHERE organization_id = $1 AND id = $2 LIMIT 1`,
+      // Lock member row to prevent concurrent kiosk double-tap duplicate sessions/payments.
+      const mRes = await tx.query<{ gym_id: string; full_name: string; status: string; deleted_at: Date | null }>(
+        `SELECT gym_id, full_name, status, deleted_at
+           FROM members
+          WHERE organization_id = $1 AND id = $2
+          LIMIT 1 FOR UPDATE`,
         [orgId, memberId],
       );
-      gymId = mRes.rows[0]!.gym_id;
-      memberFullName = mRes.rows[0]!.full_name;
+      const lockedMember = mRes.rows[0];
+      if (!lockedMember || lockedMember.deleted_at !== null || lockedMember.status === 'archived') {
+        throw new AppError(
+          404,
+          'MEMBER_ARCHIVED',
+          'Your member profile is unavailable. Please check with the front desk.',
+        );
+      }
+      gymId = lockedMember.gym_id;
+      memberFullName = lockedMember.full_name;
     }
 
     // Ensure no active checked-in session already exists
@@ -453,10 +465,13 @@ kioskRoutes.post('/:token/check-out', rateLimit('qr_scan', 60), async (c) => {
       throw new AppError(404, 'MEMBER_NOT_FOUND', 'Gym ID not found for this gym');
     }
 
-    const memberRes = await tx.query<{ gym_id: string; full_name: string }>(
-      `SELECT gym_id, full_name FROM members WHERE organization_id = $1 AND id = $2 LIMIT 1`,
+    const memberRes = await tx.query<{ gym_id: string; full_name: string; deleted_at: Date | null }>(
+      `SELECT gym_id, full_name, deleted_at FROM members WHERE organization_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
       [orgId, resolved.memberId],
     );
+    if (!memberRes.rows[0] || memberRes.rows[0].deleted_at !== null) {
+      throw new AppError(404, 'MEMBER_NOT_FOUND', 'Gym ID not found for this gym');
+    }
     const branchRes = await tx.query<{ name: string }>(
       `SELECT name FROM branches WHERE organization_id = $1 AND id = $2 LIMIT 1`,
       [orgId, branchId],

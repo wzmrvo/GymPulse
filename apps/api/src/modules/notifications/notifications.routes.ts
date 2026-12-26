@@ -18,6 +18,7 @@ import { getExpiringMembershipsForDate } from '../memberships/index.js';
 import {
   debitSmsCreditsAtomic,
   getOrgSubscriptionAndEntitlements,
+  refundSmsCreditsAtomic,
 } from '../subscriptions/index.js';
 
 export const notificationsRoutes = new Hono<AppEnv>();
@@ -195,12 +196,33 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
         }
 
         const body = renderSafeExpirySms(member.fullName, org.name, item.currentEndDate, daysBefore);
-        const sendRes = await sms.send({
-          organizationId: orgId,
-          toE164: member.phoneE164!,
-          body,
-          idempotencyKey: scheduleStepKey,
-        });
+        let sendRes: Awaited<ReturnType<typeof sms.send>>;
+        try {
+          sendRes = await sms.send({
+            organizationId: orgId,
+            toE164: member.phoneE164!,
+            body,
+            idempotencyKey: scheduleStepKey,
+          });
+        } catch {
+          sendRes = {
+            providerMsgId: '',
+            status: 'failed',
+            errorCode: 'PROVIDER_EXCEPTION',
+          };
+        }
+
+        // Automatically refund credit on failed delivery so gyms never lose paid SMS balance.
+        if (sendRes.status !== 'sent' && !debit.alreadyDebited) {
+          await refundSmsCreditsAtomic(tx, {
+            orgId,
+            credits: 1,
+            sourceRef: templateKey,
+            idempotencyKey: `sms_refund:${scheduleStepKey}`,
+            actorUserId: auth.userId,
+            notes: `Auto-refund for failed SMS (${sendRes.errorCode ?? sendRes.status})`,
+          });
+        }
 
         await tx.query(
           `INSERT INTO notification_logs (
@@ -217,7 +239,7 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
             scheduleStepKey,
             phoneMasked,
             sms.name,
-            sendRes.providerMsgId,
+            sendRes.providerMsgId || null,
             sendRes.status,
             sendRes.errorCode ?? null,
             sendRes.status === 'sent' ? new Date() : null,

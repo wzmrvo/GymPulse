@@ -130,7 +130,7 @@ membersRoutes.get('/', requireRoles('owner', 'branch_manager', 'staff'), rateLim
 
   const page = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
     const params: unknown[] = [orgId];
-    let sql = `${MEMBER_SELECT} WHERE m.organization_id = $1`;
+    let sql = `${MEMBER_SELECT} WHERE m.organization_id = $1 AND m.deleted_at IS NULL`;
 
     if (query.status) {
       params.push(query.status);
@@ -274,11 +274,12 @@ membersRoutes.get('/:id/profile', requireRoles('owner', 'branch_manager', 'staff
 
   const profile = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
     const memberRes = await tx.query<MemberRow>(
-      `${MEMBER_SELECT} WHERE m.organization_id = $1 AND m.id = $2 LIMIT 1`,
+      `${MEMBER_SELECT} WHERE m.organization_id = $1 AND m.id = $2 AND m.deleted_at IS NULL LIMIT 1`,
       [orgId, memberId],
     );
     const memberRow = memberRes.rows[0];
     if (!memberRow) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, memberRow.home_branch_id);
 
     const member = mapMember(memberRow);
 
@@ -524,6 +525,7 @@ membersRoutes.get('/:id', requireRoles('owner', 'branch_manager', 'staff'), rate
     ]);
     const row = res.rows[0];
     if (!row) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, row.home_branch_id);
     return mapMember(row);
   });
 
@@ -556,6 +558,7 @@ membersRoutes.patch('/:id', requireRoles('owner', 'branch_manager', 'staff'), re
     );
     const prev = prevRes.rows[0];
     if (!prev) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, prev.home_branch_id);
 
     const nextName = input.fullName ?? prev.full_name;
     await tx.query(
@@ -612,6 +615,13 @@ membersRoutes.post('/:id/archive', requireRoles('owner', 'branch_manager'), requ
   const requestId = c.get('requestId');
 
   await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const checkRes = await tx.query<{ home_branch_id: string }>(
+      `SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE`,
+      [orgId, memberId],
+    );
+    if (!checkRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, checkRes.rows[0].home_branch_id);
+
     const res = await tx.query<{ home_branch_id: string }>(
       `UPDATE members SET status = 'archived', updated_by = $3, updated_at = now()
         WHERE organization_id = $1 AND id = $2
@@ -643,6 +653,13 @@ membersRoutes.post('/:id/sms-consent', requireRoles('owner', 'branch_manager', '
   const requestId = c.get('requestId');
 
   await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const checkRes = await tx.query<{ home_branch_id: string }>(
+      `SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE`,
+      [orgId, memberId],
+    );
+    if (!checkRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, checkRes.rows[0].home_branch_id);
+
     const res = await tx.query<{ home_branch_id: string }>(
       `UPDATE members
           SET sms_consent = $3,
@@ -707,10 +724,11 @@ membersRoutes.post('/:id/qr/issue', requireRoles('owner', 'branch_manager', 'sta
 
   const issued = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
     const mRes = await tx.query<{ home_branch_id: string }>(
-      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2',
+      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL',
       [orgId, memberId],
     );
     if (!mRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, mRes.rows[0].home_branch_id);
 
     const activeRes = await tx.query(
       `SELECT 1 FROM member_qr_tokens WHERE organization_id = $1 AND member_id = $2 AND status = 'active'`,
@@ -751,10 +769,11 @@ membersRoutes.post('/:id/qr/regenerate', requireRoles('owner', 'branch_manager',
 
   const issued = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
     const mRes = await tx.query<{ home_branch_id: string }>(
-      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2',
+      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL',
       [orgId, memberId],
     );
     if (!mRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, mRes.rows[0].home_branch_id);
 
     // Atomically revoke prior active token (ASM-12: 1 active QR per member)
     await tx.query(
@@ -792,6 +811,13 @@ membersRoutes.post('/:id/qr/revoke', requireRoles('owner', 'branch_manager'), re
   const requestId = c.get('requestId');
 
   await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+    const mRes = await tx.query<{ home_branch_id: string }>(
+      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL',
+      [orgId, memberId],
+    );
+    if (!mRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, mRes.rows[0].home_branch_id);
+
     const revRes = await tx.query<{ id: string }>(
       `UPDATE member_qr_tokens
           SET status = 'revoked', revoked_at = now(), revoked_by = $3, revoke_reason = $4
@@ -804,6 +830,7 @@ membersRoutes.post('/:id/qr/revoke', requireRoles('owner', 'branch_manager'), re
     }
     await writeAuditEvent(tx, {
       organizationId: orgId,
+      branchId: mRes.rows[0].home_branch_id,
       actorUserId: auth.userId,
       actorRole: auth.role,
       action: 'qr.revoked',
@@ -846,11 +873,12 @@ membersRoutes.post('/:id/photo', requireRoles('owner', 'branch_manager', 'staff'
   const fileId = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
     await assertStorageQuota(tx, orgId, bytes.byteLength);
     const mRes = await tx.query<{ home_branch_id: string }>(
-      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2',
+      'SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL',
       [orgId, memberId],
     );
     const homeBranchId = mRes.rows[0]?.home_branch_id;
     if (!homeBranchId) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    assertBranchScope(auth, homeBranchId);
 
     const objectKey = `tenants/${orgId}/branches/${homeBranchId}/member_photo/${memberId}/${crypto.randomUUID()}.${MIME_TO_EXT[detectedMime]}`;
     await storage.putObject({ organizationId: orgId, key: objectKey, bytes, contentType: detectedMime });

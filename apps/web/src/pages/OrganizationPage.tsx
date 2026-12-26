@@ -451,7 +451,7 @@ export function OrganizationPage() {
                 checked={gymrankOptIn}
                 onChange={(e) => setGymrankOptIn(e.target.checked)}
               />
-              <span>Show my gym on the GymRank leaderboard (aggregate counts only, zero PII)</span>
+              <span>Show my gym on the GymRank leaderboard (summary totals only, no personal member details)</span>
             </label>
 
             {isOwner && (

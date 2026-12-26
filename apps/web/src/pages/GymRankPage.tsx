@@ -117,7 +117,7 @@ export function GymRankPage() {
             </div>
             <h1 className="studio-hero-title">GymRank Leaderboard</h1>
             <p className="studio-hero-sub">
-              Platform-wide competition using verified non-test check-in aggregates only. Zero member PII shared.
+              Platform-wide competition using verified non-test check-in totals only. No personal member details shared.
             </p>
           </div>
 

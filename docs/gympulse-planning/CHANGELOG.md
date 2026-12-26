@@ -1,6 +1,24 @@
-# GYMPULSE Changelog — Migrations `0011`–`0016`
+# GYMPULSE Changelog — Product Refinement & Migrations `0011`–`0018`
 
-## Branch `feat/subscription-v4`
+## Security, Correctness & UX Refinement Pass (`main` after `97376ed`)
+- **P0 SMS Monetization Safeguard (`Tested` — typecheck/build; live SMS provider still `Blocked` pending credentials):**
+  - Added `refundSmsCreditsAtomic(...)` in `apps/api/src/modules/subscriptions/sms-credits.service.ts` (idempotent `adjustment` ledger credit protected by org advisory lock).
+  - Updated `apps/api/src/modules/notifications/notifications.routes.ts` to catch `sms.send(...)` exceptions and automatically refund 1 SMS credit whenever delivery fails or throws, preventing gyms from losing paid credits on provider errors.
+- **P0 Kiosk Double-Tap Race Guard (`Implemented` — needs live concurrent kiosk QA):**
+  - Updated `apps/api/src/modules/attendance/kiosk.routes.ts` to lock the resolved `members` row (`FOR UPDATE`) and reject soft-deleted/archived members before checking `ALREADY_CHECKED_IN` or checking out.
+- **P1 Member Branch-Scope Isolation (`Implemented`):**
+  - Enforced `assertBranchScope(auth, home_branch_id)` and `deleted_at IS NULL` across `GET /members`, `GET /members/:id`, `GET /members/:id/profile`, `PATCH /members/:id`, `POST /members/:id/archive`, `POST /members/:id/sms-consent`, `POST /members/:id/qr/issue`, `POST /members/:id/qr/regenerate`, `POST /members/:id/qr/revoke`, and `POST /members/:id/photo`.
+- **P2 Owner & Public Copy Consistency (`Implemented`):**
+  - Removed remaining internal terms (`tenant`, `PII`, `member namespace`, `audit log`) from owner/public-facing screens: `BranchesPage.tsx`, `DataManagementPage.tsx`, `RelationshipsPage.tsx`, `GymRankPage.tsx`, `OrganizationPage.tsx`, and `PublicPricingPreviewPage.tsx`.
+- **Status Snapshot:**
+  - `Production Ready` / live-external dependencies **still pending human/provider setup**: real SMS provider (e.g., Semaphore API key), real online payment gateway webhooks (PayMongo/Xendit), external backup destination, trademark/legal review (`NEEDS_LEGAL_REVIEW`), and Stage A retention sign-off.
+  - `Tested` in this pass: `pnpm typecheck` (exit 0), `pnpm lint:boundaries` (11 modules, 0 violations), `pnpm test:unit` (34/34 passed), real-PostgreSQL RLS suite (`9/9` files, `60/60` passed with `--testTimeout=60000`), `pnpm build` (exit 0, `vite build` in `3.18s`).
+
+## Recent Migrations & Features (`0017`–`0018`, on `main`)
+- **`0017_super_admin_org_delete.sql`** — Added `SECURITY DEFINER` `super_admin_delete_organization(...)` and Super Admin UI confirmation controls. *(Note: permanent org deletion requires strict Stage A governance review before production use.)*
+- **`0018_full_permanent_deletion.sql`** — Added `purge_member_permanently`, `purge_file_permanently`, and `purge_attendance_permanently` with physical object cleanup.
+
+## Branch `feat/subscription-v4` (merged to `main`)
 
 ### Migration `0016_v41_onboarding_import_access.sql`
 - Added self-serve cancel columns on `organization_subscriptions`: `cancel_at_period_end`, `cancel_reason`, `cancelled_at`.

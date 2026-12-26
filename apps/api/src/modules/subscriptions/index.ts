@@ -14,6 +14,7 @@ export {
   ensureMonthlySmsGrant,
   getSmsCreditBalance,
   grantSmsPackCredits,
+  refundSmsCreditsAtomic,
 } from './sms-credits.service.js';
 export {
   dismissBillingNudge,

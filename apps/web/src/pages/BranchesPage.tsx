@@ -127,7 +127,7 @@ export function BranchesPage() {
         <div>
           <h1 className="page-title">Branches</h1>
           <p className="page-subtitle">
-            All branches share one organization tenant, member namespace, and subscription.
+            All branches share one gym workspace, member directory, and subscription.
           </p>
         </div>
       </div>

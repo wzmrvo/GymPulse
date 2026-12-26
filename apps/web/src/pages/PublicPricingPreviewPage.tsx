@@ -34,13 +34,13 @@ const PLAN_HIGHLIGHTS: Record<string, string[]> = {
     'Multi-branch dashboard & transfers',
     'Online payments (GCash, Maya, QR Ph)',
     'Basic Insights, promo codes & win-back',
-    '30-day audit log & custom staff roles',
+    '30-day activity history & custom staff roles',
   ],
   enterprise: [
     'Consolidated network & brand governance',
     'Advanced Insights & operating profit',
     'Cross-branch memberships & API access',
-    'Unlimited audit log & priority support',
+    'Unlimited activity history & priority support',
   ],
 };
 
