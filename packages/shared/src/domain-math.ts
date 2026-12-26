@@ -1,4 +1,5 @@
 import type { FinanceSummaryDto, PlanDurationType } from './m2-m3-types.js';
+import { addMonthsClamped } from './subscription-monitoring.js';
 
 export const RECEIPT_DISCLAIMER = 'Payment Record / Acknowledgement (Not an Official Receipt)';
 
@@ -32,14 +33,11 @@ export function computePlanEndDate(
       dt.setUTCDate(dt.getUTCDate() + 6);
       return dt.toISOString().slice(0, 10);
     case 'monthly':
-      dt.setUTCMonth(dt.getUTCMonth() + 1);
-      return dt.toISOString().slice(0, 10);
+      return addMonthsClamped(startDateIso, 1);
     case 'quarterly':
-      dt.setUTCMonth(dt.getUTCMonth() + 3);
-      return dt.toISOString().slice(0, 10);
+      return addMonthsClamped(startDateIso, 3);
     case 'annual':
-      dt.setUTCFullYear(dt.getUTCFullYear() + 1);
-      return dt.toISOString().slice(0, 10);
+      return addMonthsClamped(startDateIso, 12);
     case 'custom': {
       const days = Math.max(1, durationDays ?? 1);
       dt.setUTCDate(dt.getUTCDate() + days - 1);

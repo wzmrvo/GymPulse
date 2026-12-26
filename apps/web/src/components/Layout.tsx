@@ -272,6 +272,10 @@ export function Layout({ children }: { children: ReactNode }) {
                 <Tags size={17} aria-hidden="true" />
                 <span>Plans & Freezes</span>
               </NavLink>
+              <NavLink to="/subscription-monitoring" className="nav-link" onClick={() => setMenuOpen(false)}>
+                <Activity size={17} aria-hidden="true" />
+                <span>Renewals & SMS</span>
+              </NavLink>
               <NavLink to="/finance" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <CreditCard size={17} aria-hidden="true" />
                 <span>Payments & Finance</span>

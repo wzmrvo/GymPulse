@@ -33,7 +33,7 @@ import { branchesRoutes, branchRequestsRoutes } from './modules/branches/index.j
 import { financeRoutes, paymentWebhookRoutes, v5FinanceRoutes } from './modules/finance/index.js';
 import { adminGymRankRoutes, gymrankRoutes } from './modules/gymrank/index.js';
 import { filesRoutes, memberImportRoutes, membersRoutes } from './modules/members/index.js';
-import { freezesRoutes, membershipsRoutes, plansRoutes } from './modules/memberships/index.js';
+import { freezesRoutes, membershipsRoutes, plansRoutes, subscriptionMonitoringRoutes } from './modules/memberships/index.js';
 import { notificationsRoutes, smsWebhookRoutes, v5NotificationRoutes } from './modules/notifications/index.js';
 import { portalRoutes, portalStaffRoutes } from './modules/portal/index.js';
 import {
@@ -202,6 +202,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   v1.route('/files', filesRoutes);
   v1.route('/plans', plansRoutes);
   v1.route('/memberships', membershipsRoutes);
+  v1.route('/subscription-monitoring', subscriptionMonitoringRoutes);
   v1.route('/freezes', freezesRoutes);
   v1.route('/attendance', attendanceRoutes);
   v1.route('/access', accessDecisionRoutes);

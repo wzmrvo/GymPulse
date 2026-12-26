@@ -44,6 +44,7 @@ const RelationshipsPage = lazy(() => import('./pages/RelationshipsPage').then((m
 const RetentionBiPage = lazy(() => import('./pages/RetentionBiPage').then((m) => ({ default: m.RetentionBiPage })));
 const StaffPage = lazy(() => import('./pages/StaffPage').then((m) => ({ default: m.StaffPage })));
 const SubscriptionPage = lazy(() => import('./pages/SubscriptionPage').then((m) => ({ default: m.SubscriptionPage })));
+const SubscriptionMonitoringPage = lazy(() => import('./pages/SubscriptionMonitoringPage').then((m) => ({ default: m.SubscriptionMonitoringPage })));
 
 function PageFallback() {
   return (
@@ -98,6 +99,7 @@ function ProtectedRoutes() {
               <Route path="/attendance" element={<AttendancePage />} />
               <Route path="/members" element={<MembersPage />} />
               <Route path="/memberships" element={<MembershipsPage />} />
+              <Route path="/subscription-monitoring" element={<SubscriptionMonitoringPage />} />
               <Route path="/finance" element={<FinancePage />} />
               <Route path="/analytics" element={<AnalyticsPage />} />
               <Route path="/retention" element={<RetentionBiPage />} />

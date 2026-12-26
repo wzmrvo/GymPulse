@@ -1,4 +1,11 @@
-# GYMPULSE Changelog — v5 Hardening, Finance, SMS, Retention, Member Portal & Migrations `0011`–`0023`
+# GYMPULSE Changelog — v5 Hardening, Finance, SMS, Retention, Member Portal, Subscription Monitoring & Migrations `0011`–`0025`
+
+## Branch `feat/member-subscription-monitoring` (Phase 4 Extension — Migration `0025` on `dev-v5`)
+- **`0025_v5_member_subscription_monitoring.sql`**: Added `semiannual` duration, plan/membership/member consent columns, and 4 `FORCE RLS` tables (`membership_lifecycle_events`, `sms_message_templates`, `sms_automation_settings`, `scheduled_membership_reminders`).
+- **Fixed month-end & leap-year bug** in `packages/shared/src/domain-math.ts` via `addMonthsClamped` (shared with `subscription-monitoring.ts`).
+- **Added unified monitoring API** (`/api/v1/subscription-monitoring/*`): 8-state lifecycle machine, non-destructive renewal periods (cancel old reminders, prevent duplicate renewals, exclude unpaid from collected revenue), reschedule on date change, PH/intl phone normalization, separate transactional vs marketing consent, versioned templates with variable validation & GSM-7/UCS-2 segments, and SMS dispatch reusing `sms_credit_ledger` (`blocked_credits` preserved on empty wallet).
+- **Added owner UI** at `/subscription-monitoring` (`SubscriptionMonitoringPage.tsx`, lazy chunk `21.35 kB`, sidebar link `Renewals & SMS`).
+- **Docs added:** `docs/gympulse-planning/member-subscription-monitoring.md`.
 
 ## Branch `feat/v5-hardening-finance` (Final Run: Fixes, Phase 5 Member Portal & Phase 6 Hardening)
 - **Pre-Phase 5 Fixes:**

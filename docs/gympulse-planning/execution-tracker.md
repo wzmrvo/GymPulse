@@ -65,6 +65,16 @@
 | 4.3 Basic BI (revenue by branch & period, new vs churned, payment method mix, plan-gated) | Implemented and verified | `GET /analytics/v5-bi` (`scope=cross_branch` gated by `assertFeatureEntitlement(tx, orgId, 'multi_branch_dashboard')`; branch-scoped managers filtered by `allowedBranchIds`). Verified: Solo Gym `403` on cross-branch, Multi-Branch `200`, basic `200`. Locked preview via `UpgradeGateCard` in `RetentionBiPage.tsx`. |
 | Migration `0022` cross-tenant FORCE RLS verification | Implemented and verified | `v5-fixes-p3-p4.test.ts`: Org B reads 0 rows of Org A across `notification_queue`, `sms_delivery_events`, and `organization_retention_settings`; missing tenant context fails closed at both `withTenantTx` guard and raw `gympulse_app` DB session (0 rows). Full RLS suite: `12/12` files, `75/75` passed on `dev-v5`. |
 
+## Phase 4 Extension: Member Subscription Monitoring & Automated SMS (`0025`)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| Schema & FORCE RLS (`0025_v5_member_subscription_monitoring.sql`) | Implemented and verified | Applied on `dev-v5` (`ep-broad-block-bikattxg`). Extended `plan_duration_enum` (`semiannual`), `membership_plans`, `member_memberships`, `members`. Added 4 `ENABLE + FORCE RLS` tables (`membership_lifecycle_events`, `sms_message_templates`, `sms_automation_settings`, `scheduled_membership_reminders`). Cross-tenant & empty-context `FORCE RLS` verified in `v5-sub-monitoring.test.ts` (3/3). |
+| Date clamping, lifecycle machine, phone norm, consent & template engine | Implemented and verified | `packages/shared/src/subscription-monitoring.ts` + fixed month-end overflow in `domain-math.ts`. Unit tested in `tests/unit/subscription-monitoring.test.ts` (5/5): Jan 31→Feb 28/29 leap year, annual leap-year, PH/intl phone norm, transactional vs marketing consent, GSM-7/UCS-2 segments. |
+| Unified monitoring, renewals, transitions, templates & SMS dispatch API | Implemented and verified | `apps/api/src/modules/memberships/monitoring.routes.ts` mounted at `/api/v1/subscription-monitoring` (reuses `sms_credit_ledger` + `SmsProvider` — zero duplicate engines). Verified early/normal renewal history preservation, cancel-old-reminders, reschedule-on-extend, unpaid excluded from collected revenue, terminal `cancelled` (`409`), versioned templates, `gym_id` unchanged, atomic debit, and `blocked_credits` preservation. |
+| Owner UI (`SubscriptionMonitoringPage.tsx`, `/subscription-monitoring`) | Implemented and verified | Subscriptions overview (8 lifecycle KPIs, collected vs outstanding vs projected revenue, filters, Renew/Extend/Suspend/Reactivate), SMS Automation & Monitor tab, and versioned Message Templates editor with live preview. `typecheck=0`, `lint:boundaries=0`, `build=0`. |
+| Live Semaphore SMS provider | Blocked by external dependency | Remains gated behind `SMS_DRIVER=semaphore` + credentials; all tests and dev run simulated (`isSimulated: true`). |
+
 ## Pre-Phase 5 Fixes (SMS Period, Confirm Remind, Recovery Labels)
 
 | Task | Status | Evidence |
