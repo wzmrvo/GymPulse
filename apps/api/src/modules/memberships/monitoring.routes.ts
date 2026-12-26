@@ -81,6 +81,10 @@ const renewSchema = z.object({
   startMode: z.enum(['early_extend', 'today', 'custom']).default('early_extend'),
   customStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   agreementNotes: z.string().max(400).optional(),
+  createPaymentRecord: z.boolean().optional().default(true),
+  paymentMethod: z.enum(['cash', 'gcash', 'bank_transfer', 'other_manual']).optional().default('cash'),
+  externalReference: z.string().trim().max(120).optional().nullable(),
+  confirmPaymentNow: z.boolean().optional().default(false),
   idempotencyKey: z.string().min(4).max(120).optional(),
 });
 
@@ -475,12 +479,13 @@ subscriptionMonitoringRoutes.post(
         duration_type: ExtendedDurationType;
         duration_days: number | null;
         price_centavos: string;
+        currency_code: string;
         grace_days: number;
         branch_access_scope: string;
         renewal_eligible: boolean;
       }>(
         `SELECT id, name, duration_type::text, duration_days, price_centavos::text,
-                grace_days, branch_access_scope::text, renewal_eligible
+                currency_code, grace_days, branch_access_scope::text, renewal_eligible
            FROM membership_plans WHERE organization_id = $1 AND id = $2 LIMIT 1`,
         [orgId, targetPlanId],
       );
@@ -501,6 +506,10 @@ subscriptionMonitoringRoutes.post(
       const endDate = computeExtendedEndDate(startDate, plan.duration_type, plan.duration_days);
       const graceEnd = addCalendarDays(endDate, plan.grace_days);
       const priceSnapshot = Number(plan.price_centavos);
+      const payableCentavos = Math.max(0, priceSnapshot - input.discountCentavos);
+      const shouldCreatePayment = input.createPaymentRecord !== false && payableCentavos > 0;
+      const confirmNow = shouldCreatePayment && Boolean(input.confirmPaymentNow);
+      const initialLifecycle = shouldCreatePayment && !confirmNow ? 'renewal_pending' : 'active';
 
       // Create brand-new membership row (NEVER overwrites previous period!)
       const ins = await tx.query<{ id: string }>(
@@ -513,9 +522,9 @@ subscriptionMonitoringRoutes.post(
          ) VALUES (
            $1, $2, $3, $4, $5::branch_access_scope_enum,
            $6::date, $7::date, $7::date, $8::date,
-           'active', 'active', $9, $10,
-           $11, $12, $13, $14,
-           $15, $15
+           'active', $9, $10, $11,
+           $12, $13, $14, $15,
+           $16, $16
          ) RETURNING id`,
         [
           orgId,
@@ -526,6 +535,7 @@ subscriptionMonitoringRoutes.post(
           startDate,
           endDate,
           graceEnd,
+          initialLifecycle,
           input.paymentArrangement,
           priceSnapshot,
           input.discountCentavos,
@@ -536,6 +546,62 @@ subscriptionMonitoringRoutes.post(
         ],
       );
       const newMmId = ins.rows[0]!.id;
+
+      // Interconnect renewal with Payments & Finance (pending until confirmed or webhook-verified!)
+      let paymentId: string | null = null;
+      let paymentStatus: 'pending' | 'confirmed' | null = null;
+      if (shouldCreatePayment) {
+        const providerName =
+          input.paymentMethod === 'gcash'
+            ? 'gcash_manual'
+            : input.paymentMethod === 'bank_transfer'
+              ? 'bank_manual'
+              : 'manual';
+        let receiptNumber: string | null = null;
+        if (confirmNow) {
+          const seqRes = await tx.query<{ seq: string }>(
+            `UPDATE organizations SET receipt_next_seq = receipt_next_seq + 1, updated_at = now()
+              WHERE id = $1 RETURNING (receipt_next_seq - 1)::text AS seq`,
+            [orgId],
+          );
+          receiptNumber = `PR-${String(seqRes.rows[0]?.seq ?? '1').padStart(6, '0')}`;
+        }
+        const payRes = await tx.query<{ id: string }>(
+          `INSERT INTO member_payments (
+             organization_id, branch_id, member_id, member_membership_id, purpose,
+             payment_method, external_reference, amount_centavos, currency_code,
+             status, receipt_number, idempotency_key, notes,
+             recorded_by_user_id, confirmed_by_user_id, paid_at,
+             provider_name, provider_fee_centavos, net_settlement_centavos
+           ) VALUES (
+             $1, $2, $3, $4, 'membership',
+             $5, $6, $7, $8,
+             $9, $10, $11, $12,
+             $13, $14, $15,
+             $16, 0, $7
+           ) RETURNING id`,
+          [
+            orgId,
+            prev.branch_id,
+            prev.member_id,
+            newMmId,
+            input.paymentMethod,
+            input.externalReference ?? null,
+            payableCentavos,
+            plan.currency_code.trim(),
+            confirmNow ? 'confirmed' : 'pending',
+            receiptNumber,
+            `mm_renew_pay:${newMmId}`,
+            `Renewal for ${plan.name}`,
+            auth.userId,
+            confirmNow ? auth.userId : null,
+            confirmNow ? new Date() : null,
+            providerName,
+          ],
+        );
+        paymentId = payRes.rows[0]!.id;
+        paymentStatus = confirmNow ? 'confirmed' : 'pending';
+      }
 
       // Cancel ALL pending reminders belonging to the previous membership period!
       const cancelRem = await tx.query(
@@ -618,6 +684,8 @@ subscriptionMonitoringRoutes.post(
         isEarly,
         cancelledOldReminders: cancelRem.rowCount ?? 0,
         scheduledReminders,
+        paymentId,
+        paymentStatus,
       };
     });
 

@@ -445,16 +445,32 @@ membershipsRoutes.post('/member/:memberId', requireRoles('owner', 'branch_manage
       name: string;
       duration_type: MembershipPlanDto['durationType'];
       duration_days: number | null;
+      price_centavos: string;
+      currency_code: string;
       grace_days: number;
       branch_access_scope: MemberMembershipDto['branchAccessScope'];
       status: string;
     }>(
-      `SELECT id, name, duration_type, duration_days, grace_days, branch_access_scope, status
+      `SELECT id, name, duration_type, duration_days, price_centavos::text, currency_code, grace_days, branch_access_scope, status
          FROM membership_plans WHERE organization_id = $1 AND id = $2 LIMIT 1`,
       [orgId, input.planId],
     );
     const plan = planRes.rows[0];
     if (!plan || plan.status !== 'active') throw new AppError(404, 'NOT_FOUND', 'Active plan not found');
+
+    const priorRes = await tx.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt FROM member_memberships WHERE organization_id = $1 AND member_id = $2`,
+      [orgId, memberId],
+    );
+    const isRenewal = Number(priorRes.rows[0]?.cnt ?? '0') > 0;
+    const planPriceCentavos = Number(plan.price_centavos);
+    const discountCentavos = input.discountCentavos ?? 0;
+    const payableCentavos = Math.max(0, planPriceCentavos - discountCentavos);
+    const shouldCreatePayment = input.createPaymentRecord !== false && payableCentavos > 0;
+    const confirmNow = shouldCreatePayment && Boolean(input.confirmPaymentNow);
+    const lifecycleState = shouldCreatePayment && !confirmNow
+      ? (isRenewal ? 'renewal_pending' : 'pending_activation')
+      : 'active';
 
     const brTzRes = await tx.query<{ timezone: string }>(
       'SELECT timezone FROM branches WHERE organization_id = $1 AND id = $2',
@@ -468,12 +484,85 @@ membershipsRoutes.post('/member/:memberId', requireRoles('owner', 'branch_manage
     const insRes = await tx.query<{ id: string; created_at: Date }>(
       `INSERT INTO member_memberships (
          organization_id, branch_id, member_id, plan_id, branch_access_scope,
-         start_date, original_end_date, current_end_date, grace_end_date, status, assigned_by
-       ) VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $7::date, $8::date, 'active', $9)
+         start_date, original_end_date, current_end_date, grace_end_date,
+         status, lifecycle_state, price_snapshot_centavos, discount_centavos, assigned_by
+       ) VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $7::date, $8::date, 'active', $9, $10, $11, $12)
        RETURNING id, created_at`,
-      [orgId, input.branchId, memberId, plan.id, plan.branch_access_scope, startDate, endDate, graceEndDate, auth.userId],
+      [
+        orgId,
+        input.branchId,
+        memberId,
+        plan.id,
+        plan.branch_access_scope,
+        startDate,
+        endDate,
+        graceEndDate,
+        lifecycleState,
+        planPriceCentavos,
+        discountCentavos,
+        auth.userId,
+      ],
     );
     const mmId = insRes.rows[0]!.id;
+
+    // Interconnect with Payments & Finance: create pending payment awaiting confirmation
+    // (or confirmed with receipt when funds already received). Ready for future GCash/QR Ph/Bank webhooks.
+    let paymentId: string | null = null;
+    let paymentStatus: 'pending' | 'confirmed' | null = null;
+    if (shouldCreatePayment) {
+      const paymentMethod = input.paymentMethod ?? 'cash';
+      const providerName =
+        paymentMethod === 'gcash'
+          ? 'gcash_manual'
+          : paymentMethod === 'bank_transfer'
+            ? 'bank_manual'
+            : 'manual';
+      let receiptNumber: string | null = null;
+      if (confirmNow) {
+        const seqRes = await tx.query<{ seq: string }>(
+          `UPDATE organizations SET receipt_next_seq = receipt_next_seq + 1, updated_at = now()
+            WHERE id = $1 RETURNING (receipt_next_seq - 1)::text AS seq`,
+          [orgId],
+        );
+        receiptNumber = `PR-${String(seqRes.rows[0]?.seq ?? '1').padStart(6, '0')}`;
+      }
+      const payRes = await tx.query<{ id: string }>(
+        `INSERT INTO member_payments (
+           organization_id, branch_id, member_id, member_membership_id, purpose,
+           payment_method, external_reference, amount_centavos, currency_code,
+           status, receipt_number, idempotency_key, notes,
+           recorded_by_user_id, confirmed_by_user_id, paid_at,
+           provider_name, provider_fee_centavos, net_settlement_centavos
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8, $9,
+           $10, $11, $12, $13,
+           $14, $15, $16,
+           $17, 0, $8
+         ) RETURNING id`,
+        [
+          orgId,
+          input.branchId,
+          memberId,
+          mmId,
+          isRenewal ? 'membership' : 'membership',
+          paymentMethod,
+          input.externalReference ?? null,
+          payableCentavos,
+          plan.currency_code.trim(),
+          confirmNow ? 'confirmed' : 'pending',
+          receiptNumber,
+          `mm_pay:${mmId}`,
+          `${isRenewal ? 'Renewal' : 'Membership'} for ${plan.name}`,
+          auth.userId,
+          confirmNow ? auth.userId : null,
+          confirmNow ? new Date() : null,
+          providerName,
+        ],
+      );
+      paymentId = payRes.rows[0]!.id;
+      paymentStatus = confirmNow ? 'confirmed' : 'pending';
+    }
 
     let snapshotBranches: string[] = [];
     if (plan.branch_access_scope === 'selected') {
@@ -499,14 +588,22 @@ membershipsRoutes.post('/member/:memberId', requireRoles('owner', 'branch_manage
       branchId: input.branchId,
       actorUserId: auth.userId,
       actorRole: auth.role,
-      action: 'membership.assigned',
+      action: isRenewal ? 'membership.renewed' : 'membership.assigned',
       entityType: 'member_membership',
       entityId: mmId,
-      afterJson: { memberId, planId: plan.id, startDate, endDate, scope: plan.branch_access_scope },
+      afterJson: {
+        memberId,
+        planId: plan.id,
+        startDate,
+        endDate,
+        scope: plan.branch_access_scope,
+        paymentId,
+        paymentStatus,
+      },
       requestId,
     });
 
-    const dto: MemberMembershipDto = {
+    const dto: MemberMembershipDto & { paymentId?: string | null; paymentStatus?: 'pending' | 'confirmed' | null } = {
       id: mmId,
       organizationId: orgId,
       branchId: input.branchId,
@@ -523,6 +620,8 @@ membershipsRoutes.post('/member/:memberId', requireRoles('owner', 'branch_manage
       status: 'active',
       activeFreezeId: null,
       createdAt: new Date(insRes.rows[0]!.created_at).toISOString(),
+      paymentId,
+      paymentStatus,
     };
     return dto;
   });

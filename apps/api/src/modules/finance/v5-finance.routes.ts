@@ -686,8 +686,14 @@ paymentWebhookRoutes.post('/:provider', rateLimit('write', 120), async (c) => {
       return { replayed: true, eventId: verified.eventId };
     }
 
-    const payRes = await tx.query<{ id: string; status: string; amount_centavos: string }>(
-      `SELECT id, status, amount_centavos::text FROM member_payments
+    const payRes = await tx.query<{
+      id: string;
+      branch_id: string;
+      member_membership_id: string | null;
+      status: string;
+      amount_centavos: string;
+    }>(
+      `SELECT id, branch_id, member_membership_id, status, amount_centavos::text FROM member_payments
         WHERE organization_id = $1 AND external_reference = $2 LIMIT 1 FOR UPDATE`,
       [orgId, verified.externalReference],
     );
@@ -707,6 +713,33 @@ paymentWebhookRoutes.post('/:provider', rateLimit('write', 120), async (c) => {
           WHERE organization_id = $1 AND id = $2`,
         [orgId, pay.id, receiptNumber, providerName, verified.providerFeeCentavos, net],
       );
+      // Future GCash / QR Ph / Bank webhook confirmation automatically activates linked pending membership!
+      if (pay.member_membership_id) {
+        const activated = await tx.query<{ member_id: string }>(
+          `UPDATE member_memberships
+              SET lifecycle_state = 'active', status = 'active', updated_at = now()
+            WHERE organization_id = $1 AND id = $2
+              AND lifecycle_state IN ('pending_activation', 'renewal_pending')
+            RETURNING member_id`,
+          [orgId, pay.member_membership_id],
+        );
+        if (activated.rows[0]) {
+          await tx.query(
+            `INSERT INTO membership_lifecycle_events (
+               organization_id, branch_id, member_id, member_membership_id,
+               event_type, from_state, to_state, price_centavos, reason
+             ) VALUES ($1, $2, $3, $4, 'activated', 'renewal_pending', 'active', $5, $6)`,
+            [
+              orgId,
+              pay.branch_id,
+              activated.rows[0].member_id,
+              pay.member_membership_id,
+              Number(pay.amount_centavos),
+              `Activated by verified ${providerName} webhook (${receiptNumber})`,
+            ],
+          );
+        }
+      }
     }
 
     await tx.query(

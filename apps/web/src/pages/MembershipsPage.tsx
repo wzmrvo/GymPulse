@@ -54,7 +54,14 @@ export function MembershipsPage() {
   const [deletePlanTarget, setDeletePlanTarget] = useState<MembershipPlanDto | null>(null);
   const [restorePlanTarget, setRestorePlanTarget] = useState<MembershipPlanDto | null>(null);
 
-  const [assignForm, setAssignForm] = useState({ branchId: '', planId: '', startDate: '' });
+  const [assignForm, setAssignForm] = useState({
+    branchId: '',
+    planId: '',
+    startDate: '',
+    paymentMethod: 'cash' as 'cash' | 'gcash' | 'bank_transfer' | 'other_manual',
+    externalReference: '',
+    confirmPaymentNow: false,
+  });
   const [freezeTarget, setFreezeTarget] = useState<MemberMembershipDto | null>(null);
   const [freezeForm, setFreezeForm] = useState({
     startDate: '',
@@ -245,15 +252,29 @@ export function MembershipsPage() {
     setError('');
     setBusyAction(true);
     try {
-      await apiRequest(`/memberships/member/${selectedMemberId}`, {
-        method: 'POST',
-        body: JSON.stringify({
-          branchId: assignForm.branchId,
-          planId: assignForm.planId,
-          ...(assignForm.startDate ? { startDate: assignForm.startDate } : {}),
-        }),
-      });
-      showToast('Membership assigned', 'success');
+      const res = await apiRequest<{ data: { paymentId?: string | null; paymentStatus?: string | null } }>(
+        `/memberships/member/${selectedMemberId}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId: assignForm.branchId,
+            planId: assignForm.planId,
+            ...(assignForm.startDate ? { startDate: assignForm.startDate } : {}),
+            paymentMethod: assignForm.paymentMethod,
+            ...(assignForm.externalReference.trim() ? { externalReference: assignForm.externalReference.trim() } : {}),
+            confirmPaymentNow: assignForm.confirmPaymentNow,
+          }),
+        },
+      );
+      showToast(
+        res.data.paymentStatus === 'pending'
+          ? 'Membership queued — payment added to Payments & Finance (awaiting confirmation).'
+          : res.data.paymentStatus === 'confirmed'
+            ? 'Membership active — payment confirmed & recorded in Payments & Finance.'
+            : 'Membership assigned',
+        'success',
+      );
+      setAssignForm((prev) => ({ ...prev, externalReference: '', confirmPaymentNow: false }));
       setConfirmAssignOpen(false);
       await loadMemberHistory(selectedMemberId);
       await load();
@@ -649,7 +670,43 @@ export function MembershipsPage() {
                   onChange={(e) => setAssignForm({ ...assignForm, startDate: e.target.value })}
                 />
               </div>
-              <div className="field" style={{ justifyContent: 'flex-end' }}>
+              <div className="field">
+                <label htmlFor="assign-method">Payment Method</label>
+                <select
+                  id="assign-method"
+                  value={assignForm.paymentMethod}
+                  onChange={(e) =>
+                    setAssignForm({
+                      ...assignForm,
+                      paymentMethod: e.target.value as 'cash' | 'gcash' | 'bank_transfer' | 'other_manual',
+                    })
+                  }
+                >
+                  <option value="cash">Cash</option>
+                  <option value="gcash">GCash (Manual / Pending)</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="other_manual">QR Ph / Other</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="assign-ref">Payment Reference # (optional)</label>
+                <input
+                  id="assign-ref"
+                  type="text"
+                  placeholder="e.g. GCash / Bank / QR Ph ref"
+                  value={assignForm.externalReference}
+                  onChange={(e) => setAssignForm({ ...assignForm, externalReference: e.target.value })}
+                />
+              </div>
+              <div className="field" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={assignForm.confirmPaymentNow}
+                    onChange={(e) => setAssignForm({ ...assignForm, confirmPaymentNow: e.target.checked })}
+                  />
+                  <span>Funds already received (confirm in Finance now)</span>
+                </label>
                 <button
                   type="submit"
                   className="btn btn-primary"

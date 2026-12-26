@@ -167,6 +167,10 @@ describe.skipIf(!hasDbEnv)('Phase 4 Extension — Member Subscription Monitoring
     expect(ren2.status).toBe(200);
     expect(((await ren2.json()) as any).data.replayed).toBe(true);
 
+    // Renewal MUST automatically create a PENDING payment in Finance (pending != collected!)
+    expect(j1.data.paymentId).toBeTruthy();
+    expect(j1.data.paymentStatus).toBe('pending');
+
     // Verify unpaid renewal is NOT counted as collected revenue!
     const dash = await app.request('/api/v1/subscription-monitoring/dashboard?expiryWindowDays=7', {
       headers: { Cookie: ownerACookie },
@@ -176,6 +180,22 @@ describe.skipIf(!hasDbEnv)('Phase 4 Extension — Member Subscription Monitoring
     expect(dj.data.finance.revenueCollectedCentavos).toBe(0);
     expect(dj.data.items.some((x: any) => x.membershipId === initialMmId)).toBe(true);
     expect(dj.data.items.some((x: any) => x.membershipId === newMmId)).toBe(true);
+
+    // Confirming the linked payment in Finance collects revenue AND activates renewal_pending -> active!
+    const conf = await app.request(`/api/v1/finance/payments/${j1.data.paymentId}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+    });
+    expect(conf.status).toBe(200);
+    const mmState = await adminPool.query<{ lifecycle_state: string }>(
+      `SELECT lifecycle_state FROM member_memberships WHERE organization_id = $1 AND id = $2`,
+      [orgAId, newMmId],
+    );
+    expect(mmState.rows[0]?.lifecycle_state).toBe('active');
+    const dashAfter = ((await (
+      await app.request('/api/v1/subscription-monitoring/dashboard?expiryWindowDays=7', { headers: { Cookie: ownerACookie } })
+    ).json()) as any).data;
+    expect(dashAfter.finance.revenueCollectedCentavos).toBe(170000); // 180000 - 10000 discount
 
     // Extend triggers rescheduling of reminders
     const ext = await app.request(`/api/v1/subscription-monitoring/memberships/${newMmId}/transition`, {
@@ -199,6 +219,32 @@ describe.skipIf(!hasDbEnv)('Phase 4 Extension — Member Subscription Monitoring
       body: JSON.stringify({ action: 'reactivate', reason: 'Invalid reopen attempt' }),
     });
     expect(reopen.status).toBe(409);
+
+    // Assigning via Plans/Memberships with GCash queues a pending payment in Finance!
+    const gcashAssign = await app.request(`/api/v1/memberships/member/${memberAId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+      body: JSON.stringify({
+        branchId: branchAId,
+        planId,
+        paymentMethod: 'gcash',
+        externalReference: `GCASH-${suffix}`,
+        confirmPaymentNow: false,
+      }),
+    });
+    expect(gcashAssign.status).toBe(201);
+    const gaJson = (await gcashAssign.json()) as any;
+    expect(gaJson.data.paymentStatus).toBe('pending');
+    expect(gaJson.data.paymentId).toBeTruthy();
+
+    const finPayCheck = await app.request('/api/v1/finance/payments', { headers: { Cookie: ownerACookie } });
+    expect(finPayCheck.status).toBe(200);
+    const finList = ((await finPayCheck.json()) as any).data as any[];
+    const gcashPay = finList.find((p) => p.id === gaJson.data.paymentId);
+    expect(gcashPay).toBeDefined();
+    expect(gcashPay.status).toBe('pending');
+    expect(gcashPay.paymentMethod).toBe('gcash');
+    expect(gcashPay.externalReference).toBe(`GCASH-${suffix}`);
   });
 
   it('versions SMS templates, rejects unknown variables, updates phone/consent WITHOUT changing gymId, and blocks dispatch without credits', async () => {

@@ -93,6 +93,11 @@ export const assignMembershipSchema = z
     planId: z.string().uuid(),
     startDate: isoDateSchema.optional(),
     branchIds: z.array(z.string().uuid()).optional(),
+    createPaymentRecord: z.boolean().optional(),
+    paymentMethod: z.enum(['cash', 'gcash', 'bank_transfer', 'other_manual']).optional(),
+    externalReference: z.string().trim().max(120).optional().nullable(),
+    confirmPaymentNow: z.boolean().optional(),
+    discountCentavos: z.number().int().min(0).max(10_000_000).optional(),
   })
   .strict();
 

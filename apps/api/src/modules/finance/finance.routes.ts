@@ -354,8 +354,15 @@ financeRoutes.post('/payments/:id/confirm', requireRoles('owner', 'branch_manage
   const requestId = c.get('requestId');
 
   const updated = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
-    const pRes = await tx.query<{ id: string; branch_id: string; status: string; amount_centavos: string }>(
-      'SELECT id, branch_id, status, amount_centavos FROM member_payments WHERE organization_id = $1 AND id = $2 FOR UPDATE',
+    const pRes = await tx.query<{
+      id: string;
+      branch_id: string;
+      member_id: string | null;
+      member_membership_id: string | null;
+      status: string;
+      amount_centavos: string;
+    }>(
+      'SELECT id, branch_id, member_id, member_membership_id, status, amount_centavos FROM member_payments WHERE organization_id = $1 AND id = $2 FOR UPDATE',
       [orgId, paymentId],
     );
     const p = pRes.rows[0];
@@ -383,6 +390,35 @@ financeRoutes.post('/payments/:id/confirm', requireRoles('owner', 'branch_manage
         WHERE organization_id = $1 AND id = $2`,
       [orgId, paymentId, receiptNumber, auth.userId],
     );
+
+    // Interconnect: confirming a linked payment automatically activates its pending membership/renewal!
+    if (p.member_membership_id) {
+      const activated = await tx.query<{ id: string; member_id: string; lifecycle_state: string }>(
+        `UPDATE member_memberships
+            SET lifecycle_state = 'active', status = 'active', updated_at = now()
+          WHERE organization_id = $1 AND id = $2
+            AND lifecycle_state IN ('pending_activation', 'renewal_pending')
+          RETURNING id, member_id, lifecycle_state`,
+        [orgId, p.member_membership_id],
+      );
+      if (activated.rows[0]) {
+        await tx.query(
+          `INSERT INTO membership_lifecycle_events (
+             organization_id, branch_id, member_id, member_membership_id,
+             event_type, from_state, to_state, price_centavos, reason, actor_user_id
+           ) VALUES ($1, $2, $3, $4, 'activated', 'renewal_pending', 'active', $5, $6, $7)`,
+          [
+            orgId,
+            p.branch_id,
+            activated.rows[0].member_id,
+            p.member_membership_id,
+            Number(p.amount_centavos),
+            `Activated on payment confirmation (${receiptNumber})`,
+            auth.userId,
+          ],
+        );
+      }
+    }
 
     await writeAuditEvent(tx, {
       organizationId: orgId,
