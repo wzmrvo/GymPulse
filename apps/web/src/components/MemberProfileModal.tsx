@@ -8,6 +8,7 @@ import {
   CreditCard,
   History,
   ImagePlus,
+  KeyRound,
   QrCode,
   Save,
   Trash2,
@@ -61,6 +62,8 @@ export function MemberProfileModal({
   const [deleteStartedAt, setDeleteStartedAt] = useState('');
   const [deleteSeconds, setDeleteSeconds] = useState(5);
   const [deletingMember, setDeletingMember] = useState(false);
+  const [portalCodeInfo, setPortalCodeInfo] = useState<{ code: string; expiresAt: string; portalPath: string } | null>(null);
+  const [issuingPortalCode, setIssuingPortalCode] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -112,6 +115,24 @@ export function MemberProfileModal({
       setError(err instanceof ApiClientError ? err.message : 'Unable to permanently delete member');
     } finally {
       setDeletingMember(false);
+    }
+  };
+
+  const issuePortalCode = async () => {
+    if (!profile) return;
+    setIssuingPortalCode(true);
+    setError('');
+    try {
+      const res = await apiRequest<{ data: { code: string; expiresAt: string; portalPath: string } }>(
+        `/members/${profile.member.id}/portal-code`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setPortalCodeInfo(res.data);
+      showToast('Member portal code generated (expires in 15 min).', 'success');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to generate portal code');
+    } finally {
+      setIssuingPortalCode(false);
     }
   };
 
@@ -400,6 +421,15 @@ export function MemberProfileModal({
                         <Trash2 size={14} aria-hidden="true" />
                         <span>Delete Member</span>
                       </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={issuingPortalCode}
+                        onClick={() => void issuePortalCode()}
+                      >
+                        <KeyRound size={14} aria-hidden="true" />
+                        <span>{issuingPortalCode ? 'Issuing...' : 'Portal Code'}</span>
+                      </button>
                       <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
                         <Save size={14} aria-hidden="true" />
                         <span>{saving ? 'Saving...' : 'Save Changes'}</span>
@@ -407,6 +437,17 @@ export function MemberProfileModal({
                     </div>
                   )}
                 </div>
+                {portalCodeInfo && (
+                  <div className="alert alert-success" style={{ marginTop: 10, fontSize: '0.82rem' }}>
+                    <strong>One-Time Portal Code:</strong>{' '}
+                    <code style={{ fontSize: '0.95rem', fontWeight: 700, letterSpacing: '0.06em' }}>{portalCodeInfo.code}</code>
+                    {' · '}Expires {new Date(portalCodeInfo.expiresAt).toLocaleTimeString()}
+                    {' · '}
+                    <a href={portalCodeInfo.portalPath} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
+                      Open /portal
+                    </a>
+                  </div>
+                )}
               </form>
             )}
 
