@@ -263,7 +263,7 @@ export function RetentionBiPage() {
       </div>
 
       {tab === 'retention' && (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div key="retention" className="tab-panel-enter" style={{ display: 'grid', gap: 16 }}>
           {settings && isOwner && (
             <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12 }}>
               <label style={{ display: 'grid', gap: 4, fontSize: '0.82rem' }}>
@@ -342,7 +342,7 @@ export function RetentionBiPage() {
       )}
 
       {tab === 'recovery' && recovery && (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div key="recovery" className="tab-panel-enter" style={{ display: 'grid', gap: 16 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
             <div className="card" style={{ borderLeft: '3px solid var(--status-danger-ink)' }}>
               <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
@@ -440,7 +440,7 @@ export function RetentionBiPage() {
       )}
 
       {tab === 'bi' && bi && (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div key="bi" className="tab-panel-enter" style={{ display: 'grid', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <TrendingUp size={17} aria-hidden="true" />

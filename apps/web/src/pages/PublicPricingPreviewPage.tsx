@@ -18,6 +18,7 @@ import {
 import { useEffect, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
+import { CardSwap, type CardSwapItem } from '../components/CardSwap';
 import { PlanBadge, resolvePlanAccent } from '../components/PlanBadge';
 import { ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
 import { ApiClientError, apiRequest } from '../lib/api';
@@ -80,6 +81,41 @@ function renderDemoIcon(icon: 'dash' | 'qr' | 'users' | 'pay' | 'chart' | 'shiel
   return <LayoutDashboard size={14} aria-hidden="true" />;
 }
 
+const SHOWCASE_CARDS: CardSwapItem[] = [
+  {
+    id: 'checkin',
+    eyebrow: 'Front Desk & QR',
+    title: 'Quick Check-In & Digital Member IDs',
+    description: 'Scan QR passes in seconds, manage walk-ins, and issue one-time member portal codes with zero SMS cost.',
+    imageSrc: '/images/id-card-bg.jpg',
+    imageAlt: 'Modern gym reception check-in environment',
+  },
+  {
+    id: 'finance',
+    eyebrow: 'Payments & Recovery',
+    title: 'Track Payments & Installment Schedules',
+    description: 'Separate real overdue balances from projected renewals, record receipts, and keep every peso accounted for.',
+    imageSrc: '/images/pricing-studio.jpg',
+    imageAlt: 'Clean sunlit studio reception and operations space',
+  },
+  {
+    id: 'insights',
+    eyebrow: 'Business Overview',
+    title: "Know What's Happening in Your Gym",
+    description: 'See revenue by branch, payment method mix, and retention alerts inside one calm, private workspace.',
+    imageSrc: '/images/dashboard-hero-bg.jpg',
+    imageAlt: 'Contemporary gym floor with dramatic overhead lighting',
+  },
+  {
+    id: 'gymrank',
+    eyebrow: 'Community & Competition',
+    title: 'GymRank Verified Leaderboards',
+    description: 'Celebrate consistent attendance across participating gyms with fair scoring independent of subscription tier.',
+    imageSrc: '/images/gymrank-arena-bg.jpg',
+    imageAlt: 'Premium strength training arena stage',
+  },
+];
+
 export function PublicPricingPreviewPage() {
   const [plans, setPlans] = useState<SubscriptionPlanDto[]>([]);
   const [addons, setAddons] = useState<SubscriptionAddonDto[]>([]);
@@ -120,22 +156,30 @@ export function PublicPricingPreviewPage() {
           </div>
         </header>
 
-        <section className="pricing-hero-card">
+        <section className="pricing-hero-showcase">
           <div className="pricing-hero-copy">
-            <h1 style={{ margin: '0 0 12px', fontSize: 'clamp(1.7rem, 3.2vw, 2.35rem)', lineHeight: 1.12, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-950)' }}>
+            <span className="pricing-hero-eyebrow">Gym Business Operating System</span>
+            <h1 style={{ margin: 0, fontSize: 'clamp(1.85rem, 3.4vw, 2.55rem)', lineHeight: 1.09, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-950)' }}>
               Simple pricing. One plan per gym organization.
             </h1>
-            <p style={{ margin: 0, maxWidth: 540, fontSize: '0.98rem', lineHeight: 1.55, color: 'var(--slate-600)' }}>
+            <p style={{ margin: 0, maxWidth: 480, fontSize: '0.98rem', lineHeight: 1.6, color: 'var(--slate-600)' }}>
               Choose Solo Gym, Multi-Branch, or Enterprise. Annual billing charges 10 months for 12 months of service and locks your rate for the full year.
             </p>
+            <div className="pricing-hero-actions">
+              <Link to="/register" className="btn btn-primary">
+                <span>Start Free Preview</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+              <Link to="/portal" className="btn btn-secondary">
+                Member Portal
+              </Link>
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--slate-500)' }}>
+              One organization per business · Built for growing gyms
+            </div>
           </div>
-          <div className="pricing-hero-media">
-            <img
-              src="/images/pricing-studio.jpg"
-              alt="Modern sunlit multi-branch fitness studio front desk"
-              loading="eager"
-            />
-          </div>
+
+          <CardSwap items={SHOWCASE_CARDS} intervalMs={4400} pauseOnHover />
         </section>
 
         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 20, flexWrap: 'wrap', marginBottom: 28 }}>

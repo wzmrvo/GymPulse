@@ -196,10 +196,12 @@ export function NotificationsPage() {
             <div style={{ height: 8, borderRadius: 999, background: 'var(--surface-muted)', overflow: 'hidden' }}>
               <div
                 style={{
-                  width: `${Math.min(100, usage.percentUsed)}%`,
+                  width: '100%',
                   height: '100%',
                   background: barColor,
-                  transition: 'width 200ms ease',
+                  transformOrigin: 'left center',
+                  transform: `scaleX(${Math.min(100, Math.max(0, usage.percentUsed)) / 100})`,
+                  transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               />
             </div>
@@ -236,7 +238,8 @@ export function NotificationsPage() {
         </div>
 
         {activeTab === 'queue' && (
-          queue.length === 0 ? (
+          <div key="queue" className="tab-panel-enter">
+          {queue.length === 0 ? (
             <EmptyState
               title="No queued notifications yet"
               description="Reminders triggered from Retention & Recovery or payment events appear here with idempotency protection."
@@ -278,7 +281,8 @@ export function NotificationsPage() {
                 </tbody>
               </table>
             </div>
-          )
+          )}
+          </div>
         )}
 
         {activeTab === 'logs' && (
