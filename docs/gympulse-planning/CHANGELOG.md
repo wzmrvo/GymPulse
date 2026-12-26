@@ -1,4 +1,18 @@
-# GYMPULSE Changelog — Product Refinement & Migrations `0011`–`0018`
+# GYMPULSE Changelog — v5 Hardening, Finance, SMS & Migrations `0011`–`0021`
+
+## Branch `feat/v5-hardening-finance` (Phases 1–3 Verified)
+- **Phase 1 (P0 Safety & RLS):**
+  - `0019_v5_safety_guards.sql`: Seeded `platform_configs['governance.deletion_policy']` defaulting `allowPermanentOrgDeletion: false` and `allowFinancialRecordDeletion: false`; wired live uncached `readDeletionPolicyLive()` checks in `governance.routes.ts`.
+  - `0020_v5_deletion_requests_rls.sql`: Enabled & forced RLS + isolation policy on `deletion_requests`.
+  - Expanded `SENSITIVE_KEYS` in `logger.ts` and added unit tests for redaction and GymRank tier neutrality (`tests/unit/security-and-domain.test.ts`).
+- **Phase 2 (P0/P1 Finance Engine):**
+  - `0021_v5_finance_engine.sql`: Added 6 FORCE-RLS tables (`payment_webhook_events`, `installment_plans`, `installment_items`, `payment_allocations`, `payment_settlements`, `reconciliation_exceptions`) and additive columns on `member_payments` (`provider_name`, `provider_fee_centavos`, `net_settlement_centavos`).
+  - Added pure integer-centavo engine (`packages/shared/src/installments.ts`), `FixtureQrPhProvider` with HMAC-SHA256 + 300s tolerance, `/api/v1/finance/installments/*`, `/settlements`, `/reconcile`, and tenant-scoped `/api/v1/webhooks/payments/qrph_fixture`.
+  - Verified: `finance-engine-v5.test.ts` (7/7), `v5-phase2-finance.test.ts` (3/3 real PostgreSQL).
+- **Phase 3 (P1 SMS & Quiet Hours):**
+  - Added `isSimulated` flag, gated `SemaphoreSmsProvider` (zero live calls without flag + env key), and `isWithinQuietHoursManila` (`21:00–07:00 Asia/Manila`).
+  - Verified: `sms-v5.test.ts` (2/2) and `v5-phase3-sms.test.ts` (2/2 — 5-way concurrent debit + double-refund idempotency).
+- **Docs Added:** `execution-tracker.md`, `ph-compliance-readiness.md` (all items `NEEDS_LEGAL_REVIEW`), `business-assistant-spec.md` (deferred, no LLM).
 
 ## Security, Correctness & UX Refinement Pass (`main` after `97376ed`)
 - **P0 SMS Monetization Safeguard (`Tested` — typecheck/build; live SMS provider still `Blocked` pending credentials):**

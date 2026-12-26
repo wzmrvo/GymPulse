@@ -208,6 +208,7 @@ notificationsRoutes.post('/run-expiry-reminders', requireRoles('owner'), require
           sendRes = {
             providerMsgId: '',
             status: 'failed',
+            isSimulated: sms.isSimulated,
             errorCode: 'PROVIDER_EXCEPTION',
           };
         }

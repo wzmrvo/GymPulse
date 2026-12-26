@@ -41,37 +41,37 @@
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 3.1 Immutable SMS ledger balance view + atomic debit/refund concurrency test | Not implemented | Gated on Phase 2 |
-| 3.2 Console default + Semaphore adapter behind flag + delivery webhook | Blocked by external dependency | No Semaphore credentials in environment; adapter behind flag pending Phase 2 gate |
-| 3.3 Unified notification engine (events, channels, consent, opt-out, quiet hours 21:00–07:00 Manila) | Not implemented | Gated on Phase 2 |
-| 3.4 Owner usage view & Super Admin configurable packs | Not implemented | Gated on Phase 2 |
+| 3.1 Immutable SMS ledger balance view + atomic debit/refund concurrency test | Implemented and verified | Reuses `sms_credit_ledger`; `tests/rls/v5-phase3-sms.test.ts` (2/2): 5 concurrent debits on 2-credit balance → exactly 2 succeed, balance = 0; duplicate `refundSmsCreditsAtomic` key → strictly +1 credit. |
+| 3.2 Console default + Semaphore adapter behind flag + delivery webhook | Blocked by external dependency | `SemaphoreSmsProvider` added in `apps/api/src/providers/sms.ts` with `isSimulated: false` — refuses network calls without flag + credentials. Live Semaphore API key & delivery webhook secret not configured in env. |
+| 3.3 Unified notification engine (events, channels, consent, opt-out, quiet hours 21:00–07:00 Manila) | Implemented, partially verified | Added `isWithinQuietHoursManila(now, 21, 7)` (unit-tested boundary hours in `tests/unit/sms-v5.test.ts`, 2/2). Existing consent/opt-out/once-only dedupe verified in `m2-m3-mvp-full.test.ts`. Full multi-event engine (overdue/inactive/low-credit/renewal) remains pending. |
+| 3.4 Owner usage view & Super Admin configurable packs | Implemented, partially verified | Existing SMS credit balance & ledger display in `SubscriptionPage.tsx`; configurable packs exist in `subscription_addons` (Super Admin UI). Dedicated spend/history analytics view not yet built. |
 
 ## Phase 4: Retention, Revenue Recovery, BI (P1)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 4.1 Retention Center | Not implemented | Gated on Phase 3 |
-| 4.2 Revenue Recovery dashboard | Not implemented | Gated on Phase 3 |
-| 4.3 Analytics & rule-based recommendations | Not implemented | Gated on Phase 3 |
+| 4.1 Retention Center | Not implemented | Deferred at clean Phase 3 boundary (see Section 6 report) |
+| 4.2 Revenue Recovery dashboard | Not implemented | Deferred at clean Phase 3 boundary |
+| 4.3 Analytics & rule-based recommendations | Not implemented | Deferred at clean Phase 3 boundary |
 
 ## Phase 5: Member Portal (P1)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 5.1 Separate-realm OTP Member Portal | Not implemented | Gated on Phases 1–4 |
+| 5.1 Separate-realm OTP Member Portal | Requires owner decision | Confirm login method (SMS OTP debiting gym credits vs. staff-issued code) and plan access gating before building |
 
 ## Phase 6: Backups, Observability, Performance, UI (P2)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 6.1 Backup & throwaway restore drill | Not implemented | Gated on previous phases |
-| 6.2 Structured logs, health/readiness, counters | Not implemented | Gated on previous phases |
-| 6.3 Index/pagination audit & chunk splitting | Not implemented | Gated on previous phases |
-| 6.4 Browser walkthrough (1280, 768, 360) | Not implemented | Gated on previous phases |
+| 6.1 Backup & throwaway restore drill | Not implemented | Stopped at clean Phase 3 boundary |
+| 6.2 Structured logs, health/readiness, counters | Not implemented | Log redaction hardened in Phase 1; readiness/counters deferred |
+| 6.3 Index/pagination audit & chunk splitting | Not implemented | Stopped at clean Phase 3 boundary |
+| 6.4 Browser walkthrough (1280, 768, 360) | Not implemented | Prior sessions verified `/login`, `/register`, `/pricing`, `/gyms`, `/data-management`; full v5 walkthrough deferred |
 
 ## Deferred & Compliance Docs
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| Business Assistant spec (no LLM) | Not implemented | Pending creation under `docs/gympulse-planning/` |
-| `ph-compliance-readiness.md` (`NEEDS_LEGAL_REVIEW`) | Requires legal review | Pending creation under `docs/gympulse-planning/` |
+| Business Assistant spec (no LLM) | Implemented and verified | Created `docs/gympulse-planning/business-assistant-spec.md` (documentation only, no code) |
+| `ph-compliance-readiness.md` (`NEEDS_LEGAL_REVIEW`) | Requires legal review | Created `docs/gympulse-planning/ph-compliance-readiness.md` — every item marked `NEEDS_LEGAL_REVIEW` |
