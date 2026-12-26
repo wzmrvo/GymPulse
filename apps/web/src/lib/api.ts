@@ -6,6 +6,7 @@ export class ApiClientError extends Error {
     public readonly code: string,
     message: string,
     public readonly requestId?: string,
+    public readonly details?: Array<{ field?: string; issue: string }>,
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -136,6 +137,7 @@ export async function apiRequest<T>(
       code,
       message,
       errBody?.error?.request_id,
+      errBody?.error?.details,
     );
   }
 

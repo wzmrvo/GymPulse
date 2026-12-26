@@ -70,6 +70,13 @@ export function MembershipsPage() {
     isBackdated: false,
   });
   const [confirmAssignOpen, setConfirmAssignOpen] = useState(false);
+  const [duplicateConflict, setDuplicateConflict] = useState<{
+    existingMembershipId: string;
+    planName: string;
+    startDate: string;
+    endDate: string;
+    status: string;
+  } | null>(null);
   const [unfreezeTarget, setUnfreezeTarget] = useState<MemberMembershipDto | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
@@ -244,7 +251,70 @@ export function MembershipsPage() {
   const requestAssignConfirm = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedMemberId) return;
+    // Detect overlapping active/frozen/pending membership immediately & show restriction/renew modal
+    const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const existingActive = history.find(
+      (h) =>
+        (h.status === 'active' || h.status === 'frozen' || h.status === 'pending') &&
+        h.currentEndDate >= todayIso,
+    );
+    if (existingActive) {
+      setDuplicateConflict({
+        existingMembershipId: existingActive.id,
+        planName: existingActive.planName,
+        startDate: existingActive.startDate,
+        endDate: existingActive.currentEndDate,
+        status: existingActive.status,
+      });
+      return;
+    }
     setConfirmAssignOpen(true);
+  };
+
+  const executeRenewInstead = async () => {
+    if (!duplicateConflict || !selectedMemberId) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      const res = await apiRequest<{
+        data: {
+          startDate: string;
+          endDate: string;
+          replayed: boolean;
+          paymentStatus?: string | null;
+          cancelledOldReminders?: number;
+        };
+      }>('/subscription-monitoring/renew', {
+        method: 'POST',
+        body: JSON.stringify({
+          previousMembershipId: duplicateConflict.existingMembershipId,
+          planId: assignForm.planId,
+          startMode: 'early_extend',
+          paymentArrangement: 'prepaid',
+          paymentMethod: assignForm.paymentMethod,
+          ...(assignForm.externalReference.trim()
+            ? { externalReference: assignForm.externalReference.trim() }
+            : {}),
+          confirmPaymentNow: assignForm.confirmPaymentNow,
+        }),
+      });
+      showToast(
+        res.data.replayed
+          ? 'This period already has a renewal queued.'
+          : res.data.paymentStatus === 'pending'
+            ? `Renewed (${res.data.startDate} → ${res.data.endDate}) — payment queued in Payments & Finance.`
+            : `Renewed (${res.data.startDate} → ${res.data.endDate}) and payment confirmed.`,
+        'success',
+      );
+      setAssignForm((prev) => ({ ...prev, externalReference: '', confirmPaymentNow: false }));
+      setDuplicateConflict(null);
+      await loadMemberHistory(selectedMemberId);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to renew membership');
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   const executeAssign = async () => {
@@ -279,6 +349,21 @@ export function MembershipsPage() {
       await loadMemberHistory(selectedMemberId);
       await load();
     } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'ACTIVE_MEMBERSHIP_EXISTS') {
+        setConfirmAssignOpen(false);
+        const byField = (field: string) => err.details?.find((d) => d.field === field)?.issue ?? '';
+        const existingId = byField('existingMembershipId');
+        if (existingId) {
+          setDuplicateConflict({
+            existingMembershipId: existingId,
+            planName: byField('planName') || 'Active Plan',
+            startDate: byField('startDate'),
+            endDate: byField('endDate'),
+            status: byField('lifecycleState') || 'active',
+          });
+          return;
+        }
+      }
       setError(err instanceof ApiClientError ? err.message : 'Unable to assign membership');
     } finally {
       setBusyAction(false);
@@ -1009,6 +1094,20 @@ export function MembershipsPage() {
         busy={busyAction}
         onConfirm={() => void executeRestorePlan()}
         onCancel={() => setRestorePlanTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(duplicateConflict)}
+        title="Active Subscription Already Exists"
+        description={
+          duplicateConflict
+            ? `${members.find((m) => m.id === selectedMemberId)?.fullName ?? 'This member'} already has an active ${duplicateConflict.planName} plan (${duplicateConflict.startDate} → ${duplicateConflict.endDate}). Assigning a second plan would create a duplicate. Would you like to renew & extend after the current expiry instead? Payment details will be sent to Payments & Finance.`
+            : ''
+        }
+        confirmLabel="Renew & Extend Instead"
+        busy={busyAction}
+        onConfirm={() => void executeRenewInstead()}
+        onCancel={() => setDuplicateConflict(null)}
       />
 
       <ConfirmDialog

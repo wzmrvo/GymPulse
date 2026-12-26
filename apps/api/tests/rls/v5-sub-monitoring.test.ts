@@ -220,8 +220,26 @@ describe.skipIf(!hasDbEnv)('Phase 4 Extension — Member Subscription Monitoring
     });
     expect(reopen.status).toBe(409);
 
-    // Assigning via Plans/Memberships with GCash queues a pending payment in Finance!
-    const gcashAssign = await app.request(`/api/v1/memberships/member/${memberAId}`, {
+    // Duplicate overlapping active subscription MUST be blocked with 409 ACTIVE_MEMBERSHIP_EXISTS!
+    const dupBlocked = await app.request(`/api/v1/memberships/member/${memberAId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+      body: JSON.stringify({ branchId: branchAId, planId, paymentMethod: 'gcash', confirmPaymentNow: false }),
+    });
+    expect(dupBlocked.status).toBe(409);
+    expect(((await dupBlocked.json()) as any).error?.code).toBe('ACTIVE_MEMBERSHIP_EXISTS');
+
+    // Fresh member assigning via Plans/Memberships with GCash queues a pending payment in Finance!
+    const freshRes = await app.request('/api/v1/members', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+      body: JSON.stringify({ fullName: 'Dina Fresh', homeBranchId: branchAId }),
+    });
+    expect(freshRes.status).toBe(201);
+    const freshJson = (await freshRes.json()) as any;
+    const freshMemberId = (freshJson.data?.member?.id ?? freshJson.data?.id) as string;
+
+    const gcashAssign = await app.request(`/api/v1/memberships/member/${freshMemberId}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
       body: JSON.stringify({

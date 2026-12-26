@@ -477,9 +477,54 @@ membershipsRoutes.post('/member/:memberId', requireRoles('owner', 'branch_manage
       [orgId, input.branchId],
     );
     const tz = brTzRes.rows[0]?.timezone ?? auth.defaultTimezone ?? 'Asia/Manila';
-    const startDate = input.startDate ?? getLocalDateInTimezone(new Date(), tz);
+    const todayIso = getLocalDateInTimezone(new Date(), tz);
+    const startDate = input.startDate ?? todayIso;
     const endDate = computePlanEndDate(startDate, plan.duration_type, plan.duration_days);
     const graceEndDate = addCalendarDays(endDate, plan.grace_days);
+
+    // Serialize concurrent assign clicks on this member & block duplicate overlapping active plans!
+    const memberLock = await tx.query<{ id: string }>(
+      `SELECT id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE`,
+      [orgId, memberId],
+    );
+    if (!memberLock.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+
+    const activeDupRes = await tx.query<{
+      id: string;
+      plan_name: string;
+      start_date: string;
+      current_end_date: string;
+      lifecycle_state: string;
+    }>(
+      `SELECT mm.id, p.name AS plan_name, mm.start_date::text, mm.current_end_date::text, mm.lifecycle_state
+         FROM member_memberships mm
+         JOIN membership_plans p ON p.organization_id = mm.organization_id AND p.id = mm.plan_id
+        WHERE mm.organization_id = $1
+          AND mm.member_id = $2
+          AND mm.status IN ('active', 'frozen', 'pending')
+          AND mm.lifecycle_state NOT IN ('cancelled', 'expired')
+          AND mm.current_end_date >= $3::date
+        ORDER BY mm.current_end_date DESC
+        LIMIT 1`,
+      [orgId, memberId, todayIso],
+    );
+    const dup = activeDupRes.rows[0];
+    if (dup) {
+      const dupStart = String(dup.start_date).slice(0, 10);
+      const dupEnd = String(dup.current_end_date).slice(0, 10);
+      throw new AppError(
+        409,
+        'ACTIVE_MEMBERSHIP_EXISTS',
+        `Member already has an active ${dup.plan_name} membership (${dupStart} to ${dupEnd}). Renew instead to extend after current expiry.`,
+        [
+          { field: 'existingMembershipId', issue: dup.id },
+          { field: 'planName', issue: dup.plan_name },
+          { field: 'startDate', issue: dupStart },
+          { field: 'endDate', issue: dupEnd },
+          { field: 'lifecycleState', issue: dup.lifecycle_state },
+        ],
+      );
+    }
 
     const insRes = await tx.query<{ id: string; created_at: Date }>(
       `INSERT INTO member_memberships (
