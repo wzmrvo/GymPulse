@@ -95,7 +95,8 @@ export function DataManagementPage() {
   const [anonReason, setAnonReason] = useState('');
 
   // Full DB + physical file permanent purge modal (members, files, attendance)
-  const [purgeTarget, setPurgeTarget] = useState<{ kind: DeletedTab; id: string; label: string } | null>(null);
+  const [purgeTarget, setPurgeTarget] = useState<{ kind: DeletedTab; id: string; label: string; ids?: string[] } | null>(null);
+  const [selectedDeletedIds, setSelectedDeletedIds] = useState<string[]>([]);
   const [purgeStartedAt, setPurgeStartedAt] = useState('');
   const [purgeSeconds, setPurgeSeconds] = useState(5);
   const [purgeConfirm, setPurgeConfirm] = useState('');
@@ -128,6 +129,7 @@ export function DataManagementPage() {
       setDeletedMembers(del.data.members ?? []);
       setDeletedFiles(del.data.files ?? []);
       setDeletedAttendance(del.data.attendance ?? []);
+      setSelectedDeletedIds([]);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load data management overview');
     } finally {
@@ -162,6 +164,38 @@ export function DataManagementPage() {
     setError('');
   };
 
+  const openBulkPurgeModal = (kind: DeletedTab, ids: string[]) => {
+    if (ids.length === 0) return;
+    setPurgeTarget({
+      kind,
+      id: ids[0]!,
+      ids,
+      label: `${ids.length} selected ${kind} record${ids.length === 1 ? '' : 's'}`,
+    });
+    setPurgeStartedAt(new Date().toISOString());
+    setPurgeSeconds(5);
+    setPurgeConfirm('');
+    setPurgeReason('');
+    setError('');
+  };
+
+  const currentTabIds =
+    deletedTab === 'members'
+      ? deletedMembers.map((m) => m.id)
+      : deletedTab === 'files'
+        ? deletedFiles.map((f) => f.id)
+        : deletedAttendance.map((a) => a.id);
+  const allDeletedSelected =
+    currentTabIds.length > 0 && currentTabIds.every((id) => selectedDeletedIds.includes(id));
+
+  const toggleSelectAllDeleted = () => {
+    setSelectedDeletedIds(allDeletedSelected ? [] : currentTabIds);
+  };
+
+  const toggleSelectDeletedOne = (id: string) => {
+    setSelectedDeletedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
   const executePermanentPurge = async (e: FormEvent) => {
     e.preventDefault();
     if (!purgeTarget || purgeSeconds > 0 || purgeConfirm !== 'DELETE') return;
@@ -169,25 +203,40 @@ export function DataManagementPage() {
     setError('');
     try {
       const seg = purgeTarget.kind;
-      const res = await apiRequest<{ data: { reclaimedBytes?: number; physicalFilesRemoved?: number } }>(
-        `/data-governance/${seg}/${purgeTarget.id}/permanent`,
-        {
-          method: 'DELETE',
-          body: JSON.stringify({
-            confirmation: 'DELETE',
-            countdownStartedAt: purgeStartedAt,
-            reason: purgeReason.trim(),
-          }),
-        },
-      );
-      const bytes = Number(res.data?.reclaimedBytes ?? 0);
+      const targets = purgeTarget.ids && purgeTarget.ids.length > 0 ? purgeTarget.ids : [purgeTarget.id];
+      let deletedCount = 0;
+      let totalBytes = 0;
+      let failedCount = 0;
+      for (const id of targets) {
+        try {
+          const res = await apiRequest<{ data: { reclaimedBytes?: number } }>(
+            `/data-governance/${seg}/${id}/permanent`,
+            {
+              method: 'DELETE',
+              body: JSON.stringify({
+                confirmation: 'DELETE',
+                countdownStartedAt: purgeStartedAt,
+                reason: purgeReason.trim(),
+              }),
+            },
+          );
+          deletedCount += 1;
+          totalBytes += Number(res.data?.reclaimedBytes ?? 0);
+        } catch (err) {
+          if (targets.length === 1) throw err;
+          failedCount += 1;
+        }
+      }
       showToast(
-        bytes > 0
-          ? `Permanently deleted "${purgeTarget.label}" (${formatStorageGb(bytes)} reclaimed).`
-          : `Permanently deleted "${purgeTarget.label}" from PostgreSQL.`,
+        targets.length === 1
+          ? totalBytes > 0
+            ? `Permanently deleted "${purgeTarget.label}" (${formatStorageGb(totalBytes)} reclaimed).`
+            : `Permanently deleted "${purgeTarget.label}" from PostgreSQL.`
+          : `Permanently deleted ${deletedCount} ${seg} record(s)${totalBytes > 0 ? ` (${formatStorageGb(totalBytes)} reclaimed)` : ''}${failedCount > 0 ? ` · ${failedCount} blocked/skipped` : ''}.`,
         'success',
       );
       setPurgeTarget(null);
+      setSelectedDeletedIds([]);
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to permanently delete record');
@@ -415,7 +464,7 @@ export function DataManagementPage() {
               role="tab"
               aria-selected={deletedTab === 'members'}
               className={`segmented-btn ${deletedTab === 'members' ? 'is-active' : ''}`}
-              onClick={() => setDeletedTab('members')}
+              onClick={() => { setDeletedTab('members'); setSelectedDeletedIds([]); }}
             >
               Members ({deletedMembers.length})
             </button>
@@ -424,7 +473,7 @@ export function DataManagementPage() {
               role="tab"
               aria-selected={deletedTab === 'files'}
               className={`segmented-btn ${deletedTab === 'files' ? 'is-active' : ''}`}
-              onClick={() => setDeletedTab('files')}
+              onClick={() => { setDeletedTab('files'); setSelectedDeletedIds([]); }}
             >
               Files ({deletedFiles.length})
             </button>
@@ -433,12 +482,42 @@ export function DataManagementPage() {
               role="tab"
               aria-selected={deletedTab === 'attendance'}
               className={`segmented-btn ${deletedTab === 'attendance' ? 'is-active' : ''}`}
-              onClick={() => setDeletedTab('attendance')}
+              onClick={() => { setDeletedTab('attendance'); setSelectedDeletedIds([]); }}
             >
               Attendance ({deletedAttendance.length})
             </button>
           </div>
         </div>
+
+        {isOwner && selectedDeletedIds.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              padding: '8px 12px',
+              marginBottom: 12,
+              borderRadius: 8,
+              background: 'var(--status-danger-bg)',
+              border: '1px solid var(--status-danger-border)',
+            }}
+          >
+            <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+              {selectedDeletedIds.length} {deletedTab} record{selectedDeletedIds.length === 1 ? '' : 's'} selected
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedDeletedIds([])}>
+                Clear
+              </button>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => openBulkPurgeModal(deletedTab, selectedDeletedIds)}>
+                <Trash2 size={13} aria-hidden="true" />
+                <span>Delete Selected ({selectedDeletedIds.length})</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {deletedTab === 'members' &&
           (deletedMembers.length === 0 ? (
@@ -448,6 +527,11 @@ export function DataManagementPage() {
               <table>
                 <thead>
                   <tr>
+                    {isOwner && (
+                      <th style={{ width: 34 }}>
+                        <input type="checkbox" aria-label="Select all deleted members" checked={allDeletedSelected} onChange={toggleSelectAllDeleted} />
+                      </th>
+                    )}
                     <th>Gym ID</th>
                     <th>Member</th>
                     <th>Deleted</th>
@@ -458,6 +542,11 @@ export function DataManagementPage() {
                 <tbody>
                   {deletedMembers.map((m) => (
                     <tr key={m.id}>
+                      {isOwner && (
+                        <td>
+                          <input type="checkbox" aria-label={`Select ${m.full_name}`} checked={selectedDeletedIds.includes(m.id)} onChange={() => toggleSelectDeletedOne(m.id)} />
+                        </td>
+                      )}
                       <td><code>{m.gym_id}</code></td>
                       <td>
                         <strong>{m.full_name}</strong>
@@ -513,6 +602,11 @@ export function DataManagementPage() {
               <table>
                 <thead>
                   <tr>
+                    {isOwner && (
+                      <th style={{ width: 34 }}>
+                        <input type="checkbox" aria-label="Select all deleted files" checked={allDeletedSelected} onChange={toggleSelectAllDeleted} />
+                      </th>
+                    )}
                     <th>Type</th>
                     <th>Size</th>
                     <th>Deleted</th>
@@ -522,6 +616,11 @@ export function DataManagementPage() {
                 <tbody>
                   {deletedFiles.map((f) => (
                     <tr key={f.id}>
+                      {isOwner && (
+                        <td>
+                          <input type="checkbox" aria-label={`Select ${f.entity_type}`} checked={selectedDeletedIds.includes(f.id)} onChange={() => toggleSelectDeletedOne(f.id)} />
+                        </td>
+                      )}
                       <td><code>{f.entity_type}</code></td>
                       <td>{formatStorageGb(Number(f.size_bytes))}</td>
                       <td style={{ fontSize: '0.82rem' }}>{new Date(f.deleted_at).toLocaleString()}</td>
@@ -560,6 +659,11 @@ export function DataManagementPage() {
               <table>
                 <thead>
                   <tr>
+                    {isOwner && (
+                      <th style={{ width: 34 }}>
+                        <input type="checkbox" aria-label="Select all deleted attendance" checked={allDeletedSelected} onChange={toggleSelectAllDeleted} />
+                      </th>
+                    )}
                     <th>Check-In</th>
                     <th>Deleted</th>
                     <th>Reason</th>
@@ -569,6 +673,11 @@ export function DataManagementPage() {
                 <tbody>
                   {deletedAttendance.map((a) => (
                     <tr key={a.id}>
+                      {isOwner && (
+                        <td>
+                          <input type="checkbox" aria-label="Select attendance entry" checked={selectedDeletedIds.includes(a.id)} onChange={() => toggleSelectDeletedOne(a.id)} />
+                        </td>
+                      )}
                       <td style={{ fontSize: '0.82rem' }}>{new Date(a.check_in_at).toLocaleString()}</td>
                       <td style={{ fontSize: '0.82rem' }}>{new Date(a.deleted_at).toLocaleString()}</td>
                       <td style={{ fontSize: '0.82rem', color: 'var(--slate-600)' }}>{a.delete_reason ?? '—'}</td>

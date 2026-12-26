@@ -108,6 +108,7 @@ export function SubscriptionMonitoringPage() {
   const [expiryWindow, setExpiryWindow] = useState(7);
   const [stateFilter, setStateFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [dash, setDash] = useState<MonitoringDashboard | null>(null);
   const [settings, setSettings] = useState<AutomationSettings | null>(null);
   const [daysInput, setDaysInput] = useState('7,3,1,0');
@@ -144,6 +145,7 @@ export function SubscriptionMonitoringPage() {
 
       const dashRes = await apiRequest<{ data: MonitoringDashboard }>(`/subscription-monitoring/dashboard?${qs.toString()}`);
       setDash(dashRes.data);
+      setSelectedIds([]);
 
       if (isManagerOrOwner) {
         const [sRes, mRes, tRes] = await Promise.all([
@@ -188,6 +190,48 @@ export function SubscriptionMonitoringPage() {
           res.data.replayed
             ? 'This membership period already has a renewal record.'
             : `Renewed: ${res.data.startDate} to ${res.data.endDate}. Cancelled ${res.data.cancelledOldReminders} prior pending reminder(s).`,
+        );
+      },
+    });
+  };
+
+  const visibleIds = dash?.items.map((it) => it.membershipId) ?? [];
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : visibleIds);
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkDeleteHistory = () => {
+    if (selectedIds.length === 0) return;
+    const count = selectedIds.length;
+    setConfirmAction({
+      title: `Delete ${count} Membership Record${count === 1 ? '' : 's'}?`,
+      description: `Permanently delete ${count} selected membership history record${count === 1 ? '' : 's'} and their reminders from the database to free storage. Rows linked to confirmed payments in Finance are automatically skipped and protected.`,
+      confirmLabel: `Delete ${count} Record${count === 1 ? '' : 's'}`,
+      danger: true,
+      onRun: async () => {
+        let deleted = 0;
+        let protectedCount = 0;
+        for (const id of selectedIds) {
+          try {
+            await apiRequest(`/subscription-monitoring/memberships/${id}`, { method: 'DELETE' });
+            deleted += 1;
+          } catch (err) {
+            if (err instanceof ApiClientError && err.code === 'CONFIRMED_PAYMENT_LINKED') {
+              protectedCount += 1;
+            } else {
+              throw err;
+            }
+          }
+        }
+        setSelectedIds([]);
+        setNotice(
+          `Deleted ${deleted} record(s) from database${protectedCount > 0 ? `. Skipped ${protectedCount} protected record(s) linked to confirmed payments.` : '.'}`,
         );
       },
     });
@@ -445,6 +489,35 @@ export function SubscriptionMonitoringPage() {
           </div>
 
           <div className="card">
+            {isOwner && selectedIds.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  padding: '8px 12px',
+                  marginBottom: 12,
+                  borderRadius: 8,
+                  background: 'var(--status-danger-bg)',
+                  border: '1px solid var(--status-danger-border)',
+                }}
+              >
+                <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+                  {selectedIds.length} record{selectedIds.length === 1 ? '' : 's'} selected
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedIds([])}>
+                    Clear
+                  </button>
+                  <button type="button" className="btn btn-danger btn-sm" onClick={handleBulkDeleteHistory}>
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>Delete Selected ({selectedIds.length})</span>
+                  </button>
+                </div>
+              </div>
+            )}
             {dash.items.length === 0 ? (
               <EmptyState title="No memberships match filters" description="Assign a membership plan from Plans & Freezes to begin monitoring renewals." />
             ) : (
@@ -452,6 +525,16 @@ export function SubscriptionMonitoringPage() {
                 <table>
                   <thead>
                     <tr>
+                      {isOwner && (
+                        <th style={{ width: 34 }}>
+                          <input
+                            type="checkbox"
+                            aria-label="Select all visible memberships"
+                            checked={allSelected}
+                            onChange={toggleSelectAll}
+                          />
+                        </th>
+                      )}
                       <th>Member</th>
                       <th>Plan / Arrangement</th>
                       <th>Validity</th>
@@ -463,6 +546,16 @@ export function SubscriptionMonitoringPage() {
                   <tbody>
                     {dash.items.map((it) => (
                       <tr key={it.membershipId}>
+                        {isOwner && (
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${it.memberName} ${it.planName}`}
+                              checked={selectedIds.includes(it.membershipId)}
+                              onChange={() => toggleSelectOne(it.membershipId)}
+                            />
+                          </td>
+                        )}
                         <td>
                           <div style={{ fontWeight: 600 }}>{it.memberName}</div>
                           <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)' }}>{it.gymId} · {it.branchName}</div>
