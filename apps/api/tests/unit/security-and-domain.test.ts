@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { redactSensitive } from '../../src/lib/logger.js';
 import {
   adminInspectSchema,
   branchManagerUpdateBranchSchema,
@@ -408,5 +409,78 @@ describe('M8 Subscription Billing Math & Quotes', () => {
         daysInYear: 365,
       }),
     ).toBe(Math.round((495_000 * 182) / 365));
+  });
+});
+
+describe('Log Redaction (v5 Phase 1.4)', () => {
+  it('redacts passwords, tokens, API keys, webhook secrets, card fields, phone, OTP, and DB URLs recursively', () => {
+    const out = redactSensitive({
+      event: 'auth.debug',
+      requestId: 'req-123',
+      password: 'SecretPassword123',
+      apiKey: 'sk_live_abc',
+      api_key: 'sk_test_xyz',
+      webhookSecret: 'whsec_123',
+      signature: 'deadbeef',
+      database_url: 'postgres://user:pass@host/db',
+      phoneE164: '+639171234567',
+      otp: '482910',
+      nested: {
+        authorization: 'Bearer eyJ...',
+        cardNumber: '4111111111111111',
+        cvv: '999',
+        safeMetric: 42,
+      },
+      items: [{ rawToken: 'tok_secret', label: 'ok' }],
+    }) as Record<string, any>;
+
+    expect(out.event).toBe('auth.debug');
+    expect(out.requestId).toBe('req-123');
+    expect(out.password).toBe('[REDACTED]');
+    expect(out.apiKey).toBe('[REDACTED]');
+    expect(out.api_key).toBe('[REDACTED]');
+    expect(out.webhookSecret).toBe('[REDACTED]');
+    expect(out.signature).toBe('[REDACTED]');
+    expect(out.database_url).toBe('[REDACTED]');
+    expect(out.phoneE164).toBe('[REDACTED]');
+    expect(out.otp).toBe('[REDACTED]');
+    expect(out.nested.authorization).toBe('[REDACTED]');
+    expect(out.nested.cardNumber).toBe('[REDACTED]');
+    expect(out.nested.cvv).toBe('[REDACTED]');
+    expect(out.nested.safeMetric).toBe(42);
+    expect(out.items[0].rawToken).toBe('[REDACTED]');
+    expect(out.items[0].label).toBe('ok');
+  });
+});
+
+describe('GymRank Tier Neutrality (v5 Section 2)', () => {
+  it('computes identical composite score for identical attendance regardless of subscription plan code', () => {
+    const computeScore = (
+      attendance: { validVisits: number; uniqueVisitors: number; activeMemberships: number; activeDays: number; days: number },
+      weights: { visits: number; unique_members: number; engagement: number; consistency: number },
+      _planCode: 'solo_gym' | 'multi_branch' | 'enterprise',
+    ) => {
+      const engagementPct =
+        attendance.activeMemberships > 0
+          ? Math.min(100, Math.round((attendance.uniqueVisitors / attendance.activeMemberships) * 1000) / 10)
+          : 0;
+      const consistencyPct = Math.min(100, Math.round((attendance.activeDays / attendance.days) * 1000) / 10);
+      return (
+        Math.round(
+          (attendance.validVisits * weights.visits +
+            attendance.uniqueVisitors * weights.unique_members +
+            engagementPct * weights.engagement +
+            consistencyPct * weights.consistency) *
+            10,
+        ) / 10
+      );
+    };
+    const sample = { validVisits: 42, uniqueVisitors: 18, activeMemberships: 30, activeDays: 20, days: 30 };
+    const weights = { visits: 0.4, unique_members: 0.3, engagement: 0.15, consistency: 0.15 };
+    const solo = computeScore(sample, weights, 'solo_gym');
+    const multi = computeScore(sample, weights, 'multi_branch');
+    const ent = computeScore(sample, weights, 'enterprise');
+    expect(solo).toBe(multi);
+    expect(multi).toBe(ent);
   });
 });

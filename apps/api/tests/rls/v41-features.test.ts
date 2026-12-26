@@ -352,9 +352,25 @@ describe.skipIf(!hasDbEnv)('v4.1 Onboarding, CSV Import, Void, Self-Serve Cancel
     expect(crossErr.status).toBe(404);
   });
 
-  it('Super Admin permanent org delete blocks active orgs & premature countdown, then deletes suspended org cleanly with audit record', async () => {
+  it('Super Admin permanent org delete is blocked by Stage A guard by default, and when explicitly enabled blocks active orgs & premature countdown before deleting suspended org', async () => {
     const pastIso = new Date(Date.now() - 10_000).toISOString();
 
+    // 0. Stage A default-safe guard MUST block permanent org deletion (403)
+    const defaultBlocked = await app.request(`/api/v1/admin/platform-monitor/organizations/${orgBId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: saCookie, 'X-CSRF-Token': saCsrf },
+      body: JSON.stringify({
+        confirmation: 'DELETE',
+        countdownStartedAt: pastIso,
+        reason: 'Default Stage A guard should reject permanent org delete',
+      }),
+    });
+    expect(defaultBlocked.status).toBe(403);
+
+    await adminPool.query(
+      `UPDATE platform_configs SET value_json = jsonb_set(value_json, '{allowPermanentOrgDeletion}', 'true'::jsonb) WHERE config_key = 'governance.deletion_policy'`,
+    );
+    try {
     // 1. Active org MUST be rejected (409)
     const activeBlock = await app.request(`/api/v1/admin/platform-monitor/organizations/${orgBId}`, {
       method: 'DELETE',
@@ -410,10 +426,31 @@ describe.skipIf(!hasDbEnv)('v4.1 Onboarding, CSV Import, Void, Self-Serve Cancel
     );
     expect(checkAudit.rowCount).toBe(1);
     orgBId = ''; // already deleted
+    } finally {
+      await adminPool.query(
+        `UPDATE platform_configs SET value_json = jsonb_set(value_json, '{allowPermanentOrgDeletion}', 'false'::jsonb) WHERE config_key = 'governance.deletion_policy'`,
+      );
+    }
   });
 
-  it('Owner permanent member delete wipes member, payments, check-ins, and photo row with audit trail', async () => {
+  it('Owner permanent member delete is blocked by Stage A guard by default, and when explicitly enabled wipes member & linked records', async () => {
     const pastIso = new Date(Date.now() - 10_000).toISOString();
+    // 0. Default Stage A policy MUST block deleting member with payment history (403)
+    const defaultBlocked = await app.request(`/api/v1/data-governance/members/${memberAId}/permanent`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+      body: JSON.stringify({
+        confirmation: 'DELETE',
+        countdownStartedAt: pastIso,
+        reason: 'Default Stage A guard should block financial record deletion',
+      }),
+    });
+    expect(defaultBlocked.status).toBe(403);
+
+    await adminPool.query(
+      `UPDATE platform_configs SET value_json = jsonb_set(value_json, '{allowFinancialRecordDeletion}', 'true'::jsonb) WHERE config_key = 'governance.deletion_policy'`,
+    );
+    try {
     // Attach a mock stored_files photo row + attendance session to memberAId
     const photoFileId = crypto.randomUUID();
     await adminPool.query(
@@ -464,5 +501,10 @@ describe.skipIf(!hasDbEnv)('v4.1 Onboarding, CSV Import, Void, Self-Serve Cancel
     expect(aGone.rowCount).toBe(0);
     const fGone = await adminPool.query('SELECT id FROM stored_files WHERE id = $1', [photoFileId]);
     expect(fGone.rowCount).toBe(0);
+    } finally {
+      await adminPool.query(
+        `UPDATE platform_configs SET value_json = jsonb_set(value_json, '{allowFinancialRecordDeletion}', 'false'::jsonb) WHERE config_key = 'governance.deletion_policy'`,
+      );
+    }
   });
 });

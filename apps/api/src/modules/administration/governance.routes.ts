@@ -859,6 +859,17 @@ adminPlatformMonitorRoutes.delete(
     const db = c.get('db');
     const storage = c.get('storage');
     const result = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      // Stage A default-safe guard (migration 0019): blocks permanent org deletion
+      // unless explicitly enabled via platform_configs['governance.deletion_policy'].
+      const delPolicy = await readDeletionPolicyLive(tx);
+      if (!delPolicy.allowPermanentOrgDeletion) {
+        throw new AppError(
+          403,
+          'PERMANENT_ORG_DELETION_DISABLED',
+          'Permanent organization deletion is disabled by default (Stage A safeguard). Suspend or archive the organization instead.',
+        );
+      }
+
       try {
         const res = await tx.query<{ result: Record<string, unknown> }>(
           `SELECT public.super_admin_delete_organization($1, $2, $3) AS result`,
@@ -888,6 +899,20 @@ adminPlatformMonitorRoutes.delete(
     return c.json({ data: { ...result, physicalFilesRemoved } }, 200);
   },
 );
+
+async function readDeletionPolicyLive(tx: {
+  query: <T extends Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+}): Promise<{ allowPermanentOrgDeletion: boolean; allowFinancialRecordDeletion: boolean }> {
+  // Always bypass config cache for destructive-action safety gates.
+  const res = await tx.query<{ value_json: { allowPermanentOrgDeletion?: boolean; allowFinancialRecordDeletion?: boolean } }>(
+    `SELECT value_json FROM platform_configs WHERE config_key = 'governance.deletion_policy' LIMIT 1`,
+  );
+  const v = res.rows[0]?.value_json ?? {};
+  return {
+    allowPermanentOrgDeletion: v.allowPermanentOrgDeletion === true,
+    allowFinancialRecordDeletion: v.allowFinancialRecordDeletion === true,
+  };
+}
 
 async function deletePhysicalObjectsSafe(
   storage: { deleteObject: (orgId: string, key: string) => Promise<void> },
@@ -932,6 +957,17 @@ dataGovernanceRoutes.delete(
     const db = c.get('db');
     const storage = c.get('storage');
     const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      // Stage A default-safe guard (migration 0019): blocks deleting linked member_payments
+      // unless explicitly enabled via platform_configs['governance.deletion_policy'].
+      const delPolicy = await readDeletionPolicyLive(tx);
+      if (!delPolicy.allowFinancialRecordDeletion) {
+        throw new AppError(
+          403,
+          'FINANCIAL_DELETION_FORBIDDEN',
+          'Deleting a member with payment history is blocked by Stage A policy. Archive or anonymize the member instead so financial records remain preserved.',
+        );
+      }
+
       try {
         const res = await tx.query<{ result: Record<string, unknown> }>(
           `SELECT public.purge_member_permanently($1, $2, $3, $4, $5) AS result`,
@@ -1045,6 +1081,15 @@ adminPlatformMonitorRoutes.delete(
     const db = c.get('db');
     const storage = c.get('storage');
     const result = await db.withSuperAdminPlatformTx(auth.userId, async (tx) => {
+      const delPolicy = await readDeletionPolicyLive(tx);
+      if (!delPolicy.allowFinancialRecordDeletion) {
+        throw new AppError(
+          403,
+          'FINANCIAL_DELETION_FORBIDDEN',
+          'Deleting a member with payment history is blocked by Stage A policy. Archive or anonymize the member instead so financial records remain preserved.',
+        );
+      }
+
       try {
         const res = await tx.query<{ result: Record<string, unknown> }>(
           `SELECT public.purge_member_permanently($1, $2, $3, 'super_admin', $4) AS result`,

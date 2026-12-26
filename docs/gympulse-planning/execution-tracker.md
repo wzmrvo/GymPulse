@@ -1,0 +1,77 @@
+# GYMPULSE Execution Tracker — v5 Hardening, Finance, SMS, Retention
+
+**Branch:** `feat/v5-hardening-finance` (created from `main` at `26c132d`; never push or touch `main`)
+**Migrations:** `0001`–`0018` untouched; new migrations start at `0019`.
+**Allowed statuses:** `Implemented and verified` | `Implemented, partially verified` | `Already implemented and verified` | `Blocked by external dependency` | `Requires owner decision` | `Requires legal review` | `Not implemented`
+
+---
+
+## Repo Facts Confirmed (Section 1)
+
+| Fact | Confirmed Value |
+| --- | --- |
+| Stack | pnpm monorepo: `apps/api` (Hono, PostgreSQL + RLS), `apps/web` (React 18 + Vite), `packages/shared` (Zod, domain-math, quote-engine, active-member) |
+| Scripts | `pnpm typecheck`, `pnpm lint:boundaries`, `pnpm test:unit`, `pnpm test:rls`, `pnpm build`, `pnpm ops:backup`, `pnpm ops:verify-restore` |
+| Plans | `solo_gym`, `multi_branch`, `enterprise` (legacy codes removed; prices/quotas untouched) |
+| Existing modules | Finance routes (payments, confirm, receipt, refunds, void, adjustments, expenses, summary, reports; `DELETE /payments/:id` → `403`), SMS credit ledger + auto-refund, governance routes (soft-delete, anonymization, closure, `0017`/`0018` deletion), onboarding wizard + CSV import (`0016`), access decision (`0016`), GymRank, kiosk, public profile/pricing, Super Admin console |
+| Missing (confirmed) | Installment schedules & allocations, provider-independent payment webhook engine, Semaphore SMS adapter + delivery webhook, Retention Center & Revenue Recovery dashboard, Member Portal, live tested restore drill |
+
+---
+
+## Phase 1: Baseline and Safety (P0)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| 1.1 Baseline verification commands | Already implemented and verified | `main` (`26c132d`): `typecheck=0`, `lint:boundaries=0` (11 modules, 0 violations), `test:unit=0` (34/34), `test:rls` (`9/9` files, `60/60` with `--testTimeout=60000`), `build=0` (`vite build` 3.18s) |
+| 1.2 Tenant isolation audit (every `organization_id` table ENABLE+FORCE RLS + policy; tests for missing context, branch-scoped staff, brand affiliation, pooling leak) | Implemented and verified | Audited all 40 `organization_id` tables on Neon SG; found & fixed `deletion_requests` via migration `0020_v5_deletion_requests_rls.sql` (`ENABLE + FORCE RLS` + policy). `sessions` documented as intentional pre-tenant auth token lookup table. Branch-scoped/cross-tenant/pooling isolation covered by `m1`–`m8`, `v4`, `v41` suites (60/60 baseline + 10/10 `v41-features` post-guard). |
+| 1.3 Deletion audit against Stage A (`0017`/`0018` guard) | Implemented and verified | Seeded `platform_configs['governance.deletion_policy']` (`allowPermanentOrgDeletion: false`, `allowFinancialRecordDeletion: false`) via `0019_v5_safety_guards.sql`; wired live uncached check `readDeletionPolicyLive()` in `governance.routes.ts` returning `403 PERMANENT_ORG_DELETION_DISABLED` and `403 FINANCIAL_DELETION_FORBIDDEN`. Enabling requires owner decision (`Requires owner decision`). Verified in `v41-features.test.ts` (10/10). |
+| 1.4 Staff seat counting, rate limits, CSRF, secret redaction + redaction test | Implemented and verified | Expanded `SENSITIVE_KEYS` in `apps/api/src/lib/logger.ts` (`apikey`, `api_key`, `x-api-key`, `webhooksecret`, `webhook_secret`, `signature`, `database_url`, `database_app_url`, `cardnumber`, `card_number`, `cvv`, `pan`, `rawtoken`, `raw_token`, `otp`). Added unit tests for `redactSensitive` and GymRank tier neutrality (`tests/unit/security-and-domain.test.ts` — 36/36 passed). |
+
+## Phase 2: Finance Engine (P0 & P1)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| 2.1 Payment provider interface (`createPayment`, `verifyWebhook`, `getStatus`, `refund`) + fixture QR Ph fake | Not implemented | Gated on Phase 1 |
+| 2.2 Verified webhook receiver + event idempotency table | Not implemented | Gated on Phase 1 |
+| 2.3 Installments (weekly/biweekly/monthly/custom, oldest-due-first, rounding remainder, refund reversal) | Not implemented | Gated on Phase 1 |
+| 2.4 Gross/fee/net, settlement record, branch summary, reconciliation job | Not implemented | Gated on Phase 1 |
+| 2.5 Finance invariant tests | Not implemented | Gated on Phase 1 |
+
+## Phase 3: SMS and Notifications (P1)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| 3.1 Immutable SMS ledger balance view + atomic debit/refund concurrency test | Not implemented | Gated on Phase 2 |
+| 3.2 Console default + Semaphore adapter behind flag + delivery webhook | Blocked by external dependency | No Semaphore credentials in environment; adapter behind flag pending Phase 2 gate |
+| 3.3 Unified notification engine (events, channels, consent, opt-out, quiet hours 21:00–07:00 Manila) | Not implemented | Gated on Phase 2 |
+| 3.4 Owner usage view & Super Admin configurable packs | Not implemented | Gated on Phase 2 |
+
+## Phase 4: Retention, Revenue Recovery, BI (P1)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| 4.1 Retention Center | Not implemented | Gated on Phase 3 |
+| 4.2 Revenue Recovery dashboard | Not implemented | Gated on Phase 3 |
+| 4.3 Analytics & rule-based recommendations | Not implemented | Gated on Phase 3 |
+
+## Phase 5: Member Portal (P1)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| 5.1 Separate-realm OTP Member Portal | Not implemented | Gated on Phases 1–4 |
+
+## Phase 6: Backups, Observability, Performance, UI (P2)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| 6.1 Backup & throwaway restore drill | Not implemented | Gated on previous phases |
+| 6.2 Structured logs, health/readiness, counters | Not implemented | Gated on previous phases |
+| 6.3 Index/pagination audit & chunk splitting | Not implemented | Gated on previous phases |
+| 6.4 Browser walkthrough (1280, 768, 360) | Not implemented | Gated on previous phases |
+
+## Deferred & Compliance Docs
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| Business Assistant spec (no LLM) | Not implemented | Pending creation under `docs/gympulse-planning/` |
+| `ph-compliance-readiness.md` (`NEEDS_LEGAL_REVIEW`) | Requires legal review | Pending creation under `docs/gympulse-planning/` |
