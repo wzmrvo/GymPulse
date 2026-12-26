@@ -25,6 +25,8 @@ import {
   dashboardRoutes,
   helpRoutes,
   onboardingRoutes,
+  v5BiRoutes,
+  v5RetentionRoutes,
 } from './modules/analytics/index.js';
 import { accessDecisionRoutes, attendanceRoutes, kioskRoutes } from './modules/attendance/index.js';
 import { branchesRoutes, branchRequestsRoutes } from './modules/branches/index.js';
@@ -32,7 +34,7 @@ import { financeRoutes, paymentWebhookRoutes, v5FinanceRoutes } from './modules/
 import { adminGymRankRoutes, gymrankRoutes } from './modules/gymrank/index.js';
 import { filesRoutes, memberImportRoutes, membersRoutes } from './modules/members/index.js';
 import { freezesRoutes, membershipsRoutes, plansRoutes } from './modules/memberships/index.js';
-import { notificationsRoutes } from './modules/notifications/index.js';
+import { notificationsRoutes, smsWebhookRoutes, v5NotificationRoutes } from './modules/notifications/index.js';
 import {
   adminBrandsVerificationRoutes,
   organizationsRoutes,
@@ -188,6 +190,9 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   v1.route('/finance', v5FinanceRoutes);
   v1.route('/webhooks/payments', paymentWebhookRoutes);
   v1.route('/notifications', notificationsRoutes);
+  v1.route('/notifications', v5NotificationRoutes);
+  v1.route('/webhooks/sms', smsWebhookRoutes);
+  v1.route('/retention', v5RetentionRoutes);
   v1.route('/dashboard', dashboardRoutes);
   v1.route('/help', helpRoutes);
 
@@ -198,6 +203,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // M5 Relationships, Analytics, Subscriptions, Support & Admin Config
   v1.route('/relationships', relationshipsRoutes);
   v1.route('/analytics', analyticsRoutes);
+  v1.route('/analytics', v5BiRoutes);
   v1.route('/subscription', subscriptionRoutes);
   v1.route('/support', supportRoutes);
   v1.route('/admin/subscriptions', adminSubscriptionsRoutes);

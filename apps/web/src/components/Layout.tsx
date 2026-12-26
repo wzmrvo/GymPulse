@@ -282,6 +282,12 @@ export function Layout({ children }: { children: ReactNode }) {
                   <span>{hasBasicInsights ? 'Insights' : 'Value Report'}</span>
                 </NavLink>
               )}
+              {isManagerOrOwner && (
+                <NavLink to="/retention" className="nav-link" onClick={() => setMenuOpen(false)}>
+                  <Activity size={17} aria-hidden="true" />
+                  <span>Retention & Recovery</span>
+                </NavLink>
+              )}
               <NavLink to="/gymrank" className="nav-link" onClick={() => setMenuOpen(false)}>
                 <Trophy size={17} aria-hidden="true" />
                 <span>GymRank</span>

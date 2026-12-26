@@ -1,6 +1,21 @@
-# GYMPULSE Changelog — v5 Hardening, Finance, SMS & Migrations `0011`–`0021`
+# GYMPULSE Changelog — v5 Hardening, Finance, SMS, Retention & Migrations `0011`–`0022`
 
-## Branch `feat/v5-hardening-finance` (Phases 1–3 Verified)
+## Branch `feat/v5-hardening-finance` (Fixes A–D, Phase 3.3/3.4 & Phase 4 Verified on `dev-v5`)
+- **Production Safety Guard & Fixes A–D:**
+  - Added `apps/api/src/db/prod-guard.ts` + Vitest setup `apps/api/tests/setup/prod-guard.setup.ts` + `db:migrate` pre-SQL guard (aborts on `ep-red-sky-bi36bkac` unless `ALLOW_PRODUCTION_MIGRATE=1`). Unit tested in `tests/unit/prod-guard.test.ts` (5/5).
+  - Updated `apps/api/.env` to match root `.env` (`dev-v5`: `ep-broad-block-bikattxg.c-5.ap-southeast-1.aws.neon.tech/neondb`).
+  - Fix A (webhook HMAC verified before trusting `organizationId`, cross-org write blocked by RLS), Fix B (`governance.deletion_policy` Super Admin only + audited), Fix C (`sessions` cross-org listing audit: 0 listing endpoints), Fix D (`.obsidian/` added to `.gitignore`).
+- **Phase 3.3 & 3.4 (Migration `0022` — Notification Queue, Semaphore Webhook & SMS Spend View):**
+  - `0022_v5_notifications_retention_bi.sql`: Added 3 `ENABLE + FORCE ROW LEVEL SECURITY` tables (`notification_queue`, `sms_delivery_events`, `organization_retention_settings`) + isolation policies + `gympulse_app` grants.
+  - Note: `0022` was inadvertently applied to `production` before `apps/api/.env` was aligned (strictly additive: 3 empty FORCE-RLS tables, left intact per owner Option 1). Both `production` and `dev-v5` are at `0022`.
+  - Added `/api/v1/notifications/queue`, `/queue/enqueue`, `/sms/usage`, and HMAC-verified `/api/v1/webhooks/sms/semaphore` (`isSimulated: true` unless `SMS_DRIVER=semaphore`).
+  - Updated `NotificationsPage.tsx` with SMS credits summary (80/90/100% warnings, simulated badge), Notification Queue tab, and Credit History ledger tab.
+- **Phase 4 (4.1–4.3 — Retention Center, Revenue Recovery & Plan-Gated BI):**
+  - Added `/api/v1/retention/settings`, `/at-risk`, `/remind`, `/recovery` (integer centavos, overdue installments + lapsed members), and `/api/v1/analytics/v5-bi` (`scope=cross_branch` gated by `assertFeatureEntitlement(..., 'multi_branch_dashboard')`; branch-scoped managers filtered by `allowedBranchIds`).
+  - Added `RetentionBiPage.tsx` (`/retention` route + `Layout.tsx` nav link) with At-Risk Members, Revenue Recovery, and BI Overview tabs plus `UpgradeGateCard` locked preview on Solo Gym.
+  - Verified on `dev-v5`: `test:unit` `6/6` files (`50/50`), full `test:rls` `12/12` files (`75/75`, including `v5-fixes-p3-p4.test.ts` `10/10`), `lint:boundaries` `11` modules / `0` violations, `typecheck=0`, `build=0`.
+
+## Branch `feat/v5-hardening-finance` (Phases 1–3 Initial Verified)
 - **Phase 1 (P0 Safety & RLS):**
   - `0019_v5_safety_guards.sql`: Seeded `platform_configs['governance.deletion_policy']` defaulting `allowPermanentOrgDeletion: false` and `allowFinancialRecordDeletion: false`; wired live uncached `readDeletionPolicyLive()` checks in `governance.routes.ts`.
   - `0020_v5_deletion_requests_rls.sql`: Enabled & forced RLS + isolation policy on `deletion_requests`.

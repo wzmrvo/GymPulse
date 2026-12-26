@@ -36,6 +36,7 @@ import { PublicGymProfilePage } from './pages/PublicGymProfilePage';
 import { PublicPricingPreviewPage } from './pages/PublicPricingPreviewPage';
 import { RegisterGymPage } from './pages/RegisterGymPage';
 import { RelationshipsPage } from './pages/RelationshipsPage';
+import { RetentionBiPage } from './pages/RetentionBiPage';
 import { StaffPage } from './pages/StaffPage';
 import { SubscriptionPage } from './pages/SubscriptionPage';
 
@@ -85,6 +86,7 @@ function ProtectedRoutes() {
             <Route path="/memberships" element={<MembershipsPage />} />
             <Route path="/finance" element={<FinancePage />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/retention" element={<RetentionBiPage />} />
             <Route path="/gymrank" element={<GymRankPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/organization" element={<OrganizationPage />} />

@@ -1,7 +1,7 @@
 # GYMPULSE Execution Tracker — v5 Hardening, Finance, SMS, Retention
 
 **Branch:** `feat/v5-hardening-finance` (created from `main` at `26c132d`; never push or touch `main`)
-**Migrations:** `0001`–`0018` untouched; new migrations start at `0019`.
+**Migrations:** `0001`–`0022`. `production` (`br-orange-haze-bisgxu8n`, `ep-red-sky-bi36bkac`) is at `0022` (`0022` applied inadvertently earlier — additive only: 3 empty FORCE-RLS tables, left intact per Option 1). `dev-v5` (`br-wispy-credit-bif59plf`, `ep-broad-block-bikattxg`) is at `0022`.
 **Allowed statuses:** `Implemented and verified` | `Implemented, partially verified` | `Already implemented and verified` | `Blocked by external dependency` | `Requires owner decision` | `Requires legal review` | `Not implemented`
 
 ---
@@ -37,22 +37,33 @@
 | 2.4 Gross/fee/net, settlement record, branch summary, reconciliation job | Implemented and verified | `member_payments` additive columns (`provider_name`, `provider_fee_centavos`, `net_settlement_centavos`), `payment_settlements`, `reconciliation_exceptions`, `GET /finance/settlements`, `POST /finance/reconcile`. |
 | 2.5 Finance invariant tests | Implemented and verified | `tests/unit/finance-engine-v5.test.ts` (7/7) + `tests/rls/v5-phase2-finance.test.ts` (3/3 real PostgreSQL); total unit tests 43/43, `typecheck=0`, `lint:boundaries=0`, `build=0`. |
 
+## Fixes A–D & Production Safety Guard
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| Fix A: Payment webhook verifies HMAC BEFORE trusting `organizationId` | Implemented and verified | `v5-fixes-p3-p4.test.ts`: tampered `organizationId` after signing → `401`; validly signed Org A webhook targeting Org B's `external_reference` leaves Org B payment `pending` and writes 0 rows in Org B. |
+| Fix B: `governance.deletion_policy` restricted to Super Admin + audited | Implemented and verified | `control-plane.routes.ts` requires `configs.write` (`super_admin` only) + audit row. `v5-fixes-p3-p4.test.ts`: gym owner → `403`, Super Admin → `200` + audit log row (restored in `finally`). |
+| Fix C: `sessions` cross-org listing audit | Implemented and verified | Audited all 7 internal `sessions` queries in `apps/api/src` (auth `token_hash` lookup, insert/rotate/revoke, org-scoped staff revoke — zero cross-org listing routes). `GET /api/v1/sessions` → `404`, `GET /api/v1/admin/sessions` → `404`. |
+| Fix D: `.obsidian/` in `.gitignore` | Implemented and verified | Added `.obsidian/` to root `.gitignore`. |
+| Production DB endpoint guard (`db:migrate` + Vitest setup) | Implemented and verified | `apps/api/src/db/prod-guard.ts` aborts before any SQL when targeting `ep-red-sky-bi36bkac` unless `ALLOW_PRODUCTION_MIGRATE=1`. Wired into `src/db/migrate.ts` and `tests/setup/prod-guard.setup.ts` (`vitest.config.ts`). Unit tested in `tests/unit/prod-guard.test.ts` (5/5). |
+
 ## Phase 3: SMS and Notifications (P1)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
 | 3.1 Immutable SMS ledger balance view + atomic debit/refund concurrency test | Implemented and verified | Reuses `sms_credit_ledger`; `tests/rls/v5-phase3-sms.test.ts` (2/2): 5 concurrent debits on 2-credit balance → exactly 2 succeed, balance = 0; duplicate `refundSmsCreditsAtomic` key → strictly +1 credit. |
-| 3.2 Console default + Semaphore adapter behind flag + delivery webhook | Blocked by external dependency | `SemaphoreSmsProvider` added in `apps/api/src/providers/sms.ts` with `isSimulated: false` — refuses network calls without flag + credentials. Live Semaphore API key & delivery webhook secret not configured in env. |
-| 3.3 Unified notification engine (events, channels, consent, opt-out, quiet hours 21:00–07:00 Manila) | Implemented, partially verified | Added `isWithinQuietHoursManila(now, 21, 7)` (unit-tested boundary hours in `tests/unit/sms-v5.test.ts`, 2/2). Existing consent/opt-out/once-only dedupe verified in `m2-m3-mvp-full.test.ts`. Full multi-event engine (overdue/inactive/low-credit/renewal) remains pending. |
-| 3.4 Owner usage view & Super Admin configurable packs | Implemented, partially verified | Existing SMS credit balance & ledger display in `SubscriptionPage.tsx`; configurable packs exist in `subscription_addons` (Super Admin UI). Dedicated spend/history analytics view not yet built. |
+| 3.2 Console default + Semaphore adapter behind flag + delivery webhook | Blocked by external dependency | `SemaphoreSmsProvider` (`apps/api/src/providers/sms.ts`, `isSimulated: false`) refuses live calls without flag + env key. `POST /api/v1/webhooks/sms/semaphore` verifies HMAC-SHA256 + 300s tolerance, logs idempotently in `sms_delivery_events` (`isSimulated: true` unless `SMS_DRIVER=semaphore`). Live Semaphore API key & webhook secret not set. |
+| 3.3 Unified notification queue (events, consent, opt-out, quiet hours 21:00–07:00 Manila) | Implemented and verified | Migration `0022`: `notification_queue` (`FORCE RLS`, `UNIQUE(organization_id, member_id, event_type, event_date)`). `GET /notifications/queue`, `POST /notifications/queue/enqueue`. `v5-fixes-p3-p4.test.ts` verified idempotency, opt-out (`suppressed`), no-consent (`suppressed`), Manila quiet hours (`queued_quiet_hours`, 0 debit), atomic debit (`sent`, `isSimulated: true`), and Semaphore webhook replay. |
+| 3.4 Owner SMS spend view & queue UI | Implemented and verified | `GET /notifications/sms/usage` (monthly/pack/used/remaining/percentUsed/`warningLevel` 80/90/100%/`isSimulated`/history). UI integrated in `NotificationsPage.tsx` (credits bar, warnings, simulated badge, Queue/Logs/Credit History tabs). |
 
 ## Phase 4: Retention, Revenue Recovery, BI (P1)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 4.1 Retention Center | Not implemented | Deferred at clean Phase 3 boundary (see Section 6 report) |
-| 4.2 Revenue Recovery dashboard | Not implemented | Deferred at clean Phase 3 boundary |
-| 4.3 Analytics & rule-based recommendations | Not implemented | Deferred at clean Phase 3 boundary |
+| 4.1 Retention Center (configurable thresholds, at-risk list, one-click remind) | Implemented and verified | Migration `0022`: `organization_retention_settings` (`FORCE RLS`). `GET/PUT /retention/settings`, `GET /retention/at-risk` (rule-based, no LLM), `POST /retention/remind`. Verified in `v5-fixes-p3-p4.test.ts` and wired in `RetentionBiPage.tsx` (`/retention`). |
+| 4.2 Revenue Recovery dashboard (overdue installments + lapsed members, integer centavos) | Implemented and verified | `GET /retention/recovery` returns overdue installment items + lapsed members + exact `totalRecoverableCentavos` with branch filter. Verified in `v5-fixes-p3-p4.test.ts` and wired in `RetentionBiPage.tsx`. |
+| 4.3 Basic BI (revenue by branch & period, new vs churned, payment method mix, plan-gated) | Implemented and verified | `GET /analytics/v5-bi` (`scope=cross_branch` gated by `assertFeatureEntitlement(tx, orgId, 'multi_branch_dashboard')`; branch-scoped managers filtered by `allowedBranchIds`). Verified: Solo Gym `403` on cross-branch, Multi-Branch `200`, basic `200`. Locked preview via `UpgradeGateCard` in `RetentionBiPage.tsx`. |
+| Migration `0022` cross-tenant FORCE RLS verification | Implemented and verified | `v5-fixes-p3-p4.test.ts`: Org B reads 0 rows of Org A across `notification_queue`, `sms_delivery_events`, and `organization_retention_settings`; missing tenant context fails closed at both `withTenantTx` guard and raw `gympulse_app` DB session (0 rows). Full RLS suite: `12/12` files, `75/75` passed on `dev-v5`. |
 
 ## Phase 5: Member Portal (P1)
 
