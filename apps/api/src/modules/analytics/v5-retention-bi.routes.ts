@@ -7,8 +7,11 @@ import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
 import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
 import { rejectClientTenantOverride } from '../../middleware/tenant-guard.js';
+import { isWithinQuietHoursManila } from '../../providers/sms.js';
 import { enqueueMemberNotificationInTx } from '../notifications/index.js';
 import { assertFeatureEntitlement } from '../subscriptions/index.js';
+
+const DEFAULT_REMIND_CAP = 200;
 
 export const v5RetentionRoutes = new Hono<AppEnv>();
 export const v5BiRoutes = new Hono<AppEnv>();
@@ -24,9 +27,14 @@ const retentionSettingsSchema = z.object({
 });
 
 const remindMemberSchema = z.object({
-  memberId: z.string().uuid(),
+  memberId: z.string().uuid().optional(),
+  memberIds: z.array(z.string().uuid()).min(1).max(500).optional(),
   eventType: z.enum(['payment_due', 'payment_overdue', 'membership_expiring', 'inactive_member']).default('inactive_member'),
   channel: z.enum(['sms', 'in_app', 'email']).default('sms'),
+  confirm: z.boolean().optional().default(false),
+  cap: z.number().int().min(1).max(200).optional(),
+}).refine((v) => Boolean(v.memberId || (v.memberIds && v.memberIds.length > 0)), {
+  message: 'Provide memberId or memberIds',
 });
 
 // 4.1 Retention Center settings
@@ -182,23 +190,92 @@ v5RetentionRoutes.post('/remind', requireRoles('owner', 'branch_manager'), requi
   const input = remindMemberSchema.parse(await c.req.json());
   const db = c.get('db');
   const sms = c.get('sms');
+  const effectiveCap = Math.min(DEFAULT_REMIND_CAP, input.cap ?? DEFAULT_REMIND_CAP);
+  const uniqueIds = Array.from(new Set(input.memberIds ?? (input.memberId ? [input.memberId] : [])));
+  const targetIds = uniqueIds.slice(0, effectiveCap);
+  const capped = uniqueIds.length > effectiveCap;
+  const now = new Date();
+
   const data = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
-    const mRes = await tx.query<{ home_branch_id: string }>(
-      `SELECT home_branch_id FROM members WHERE organization_id = $1 AND id = $2 AND deleted_at IS NULL LIMIT 1`,
-      [orgId, input.memberId],
+    const mRes = await tx.query<{
+      id: string;
+      home_branch_id: string;
+      phone_e164: string | null;
+      sms_consent: boolean;
+      sms_opted_out_at: Date | null;
+    }>(
+      `SELECT id, home_branch_id, phone_e164, sms_consent, sms_opted_out_at
+         FROM members
+        WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL`,
+      [orgId, targetIds],
     );
-    if (!mRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Member not found');
-    assertBranchScope(auth, mRes.rows[0].home_branch_id);
-    return enqueueMemberNotificationInTx(tx, {
-      orgId,
-      memberId: input.memberId,
-      eventType: input.eventType,
-      channel: input.channel,
-      actorUserId: auth.userId,
-      sms,
-    });
+    if (mRes.rows.length === 0) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    for (const row of mRes.rows) {
+      assertBranchScope(auth, row.home_branch_id);
+    }
+
+    const qRes = await tx.query<{ quiet_hours_start: number; quiet_hours_end: number }>(
+      `SELECT quiet_hours_start, quiet_hours_end FROM organization_retention_settings WHERE organization_id = $1 LIMIT 1`,
+      [orgId],
+    );
+    const quietNow = isWithinQuietHoursManila(now, qRes.rows[0]?.quiet_hours_start ?? 21, qRes.rows[0]?.quiet_hours_end ?? 7);
+
+    const eligibleSms = mRes.rows.filter(
+      (r) => input.channel === 'sms' && r.sms_consent && !r.sms_opted_out_at && Boolean(r.phone_e164),
+    );
+    const creditsNeeded = quietNow ? 0 : eligibleSms.length;
+
+    // Dry-run unless confirm === true
+    if (!input.confirm) {
+      return {
+        dryRun: true,
+        confirmRequired: true,
+        recipientCount: mRes.rows.length,
+        eligibleSmsCount: eligibleSms.length,
+        creditsNeeded,
+        quietHoursActive: quietNow,
+        capped,
+        cap: effectiveCap,
+      };
+    }
+
+    const results = [];
+    for (const row of mRes.rows) {
+      const out = await enqueueMemberNotificationInTx(tx, {
+        orgId,
+        memberId: row.id,
+        eventType: input.eventType,
+        channel: input.channel,
+        actorUserId: auth.userId,
+        sms,
+        now,
+      });
+      results.push({ memberId: row.id, ...out });
+    }
+    const first = results[0]!;
+    return {
+      dryRun: false,
+      confirmRequired: false,
+      recipientCount: results.length,
+      eligibleSmsCount: eligibleSms.length,
+      creditsNeeded,
+      quietHoursActive: quietNow,
+      capped,
+      cap: effectiveCap,
+      results,
+      // Single-member response convenience
+      id: first.id,
+      status: first.status,
+      replayed: first.replayed,
+      isSimulated: first.isSimulated,
+      suppressedReason: first.suppressedReason,
+    };
   });
-  return c.json({ data }, data.replayed ? 200 : 201);
+
+  if (data.dryRun) {
+    return c.json({ data }, 200);
+  }
+  return c.json({ data }, data.replayed && data.recipientCount === 1 ? 200 : 201);
 });
 
 // 4.2 Revenue Recovery: overdue installments + lapsed members (integer centavos)

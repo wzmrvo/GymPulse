@@ -1,7 +1,29 @@
+import { getLocalDateInTimezone } from '@gympulse/shared';
 import type { DbQueryClient } from '../../db/client.js';
 
+/**
+ * Returns the YYYY-MM billing/credit period in Asia/Manila time (ASSUMED business TZ).
+ */
+export function getSmsPeriodKeyManila(date = new Date()): string {
+  return getLocalDateInTimezone(date, 'Asia/Manila').slice(0, 7); // YYYY-MM
+}
+
+/**
+ * Returns the exact UTC instant corresponding to 00:00:00 Asia/Manila on the 1st of the next month.
+ * Asia/Manila is UTC+8 year-round (no DST), so YYYY-MM-01T00:00:00+08:00 = previous day 16:00:00Z.
+ */
+export function getManilaMonthEndExpiry(date = new Date()): Date {
+  const periodKey = getSmsPeriodKeyManila(date);
+  const [yStr, mStr] = periodKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr); // 1..12
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return new Date(`${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}-01T00:00:00+08:00`);
+}
+
 function currentPeriodKey(date = new Date()): string {
-  return date.toISOString().slice(0, 7); // YYYY-MM
+  return getSmsPeriodKeyManila(date);
 }
 
 export async function getSmsCreditBalance(tx: DbQueryClient, orgId: string): Promise<number> {
@@ -28,15 +50,15 @@ export async function ensureMonthlySmsGrant(
     trialCap: number;
   },
 ): Promise<number> {
-  const periodKey = currentPeriodKey();
+  const now = new Date();
+  const periodKey = getSmsPeriodKeyManila(now);
   const grantAmount = args.isTrial
     ? Math.min(args.trialCap, args.monthlyAllowance)
     : Math.max(0, args.monthlyAllowance);
 
   if (grantAmount <= 0) return getSmsCreditBalance(tx, args.orgId);
 
-  const now = new Date();
-  const endOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0));
+  const endOfMonth = getManilaMonthEndExpiry(now);
 
   await tx.query(
     `INSERT INTO sms_credit_ledger (

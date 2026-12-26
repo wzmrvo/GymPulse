@@ -540,10 +540,22 @@ describe.skipIf(!hasDbEnv)('v5 Continuation — Fixes A–C, Phase 3.3/3.4, Phas
     const expiringRow = riskJson.data.atRiskMembers.find((m: any) => m.memberId === memberExpiringId);
     expect(expiringRow).toBeDefined();
 
+    // Dry-run first (confirm: false) -> returns recipientCount & creditsNeeded without enqueueing
+    const dryRes = await app.request('/api/v1/retention/remind', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+      body: JSON.stringify({ memberId: memberExpiringId, eventType: 'membership_expiring', channel: 'sms', confirm: false }),
+    });
+    expect(dryRes.status).toBe(200);
+    const dryJson = (await dryRes.json()) as any;
+    expect(dryJson.data.dryRun).toBe(true);
+    expect(dryJson.data.recipientCount).toBe(1);
+    expect(typeof dryJson.data.creditsNeeded).toBe('number');
+
     const remRes = await app.request('/api/v1/retention/remind', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
-      body: JSON.stringify({ memberId: memberExpiringId, eventType: 'membership_expiring', channel: 'in_app' }),
+      body: JSON.stringify({ memberId: memberExpiringId, eventType: 'membership_expiring', channel: 'in_app', confirm: true }),
     });
     expect([200, 201]).toContain(remRes.status);
   });

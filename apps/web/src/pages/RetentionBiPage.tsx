@@ -1,6 +1,7 @@
 import { formatCentavos as formatPhpCentavos } from '@gympulse/shared';
 import { Bell, RefreshCw, TrendingUp } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateViews';
 import { UpgradeGateCard } from '../components/UpgradeGateCard';
 import { useAuth } from '../context/AuthContext';
@@ -82,6 +83,16 @@ export function RetentionBiPage() {
   const [loading, setLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
   const [sendingMemberId, setSendingMemberId] = useState<string | null>(null);
+  const [confirmRemind, setConfirmRemind] = useState<{
+    memberId: string;
+    memberName: string;
+    eventType: 'payment_due' | 'payment_overdue' | 'membership_expiring' | 'inactive_member';
+    channel: 'sms' | 'in_app';
+    recipientCount: number;
+    eligibleSmsCount: number;
+    creditsNeeded: number;
+    quietHoursActive: boolean;
+  } | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -138,12 +149,49 @@ export function RetentionBiPage() {
     }
   };
 
-  const sendReminder = async (
+  const requestReminderPreview = async (
     memberId: string,
+    memberName: string,
     eventType: 'payment_due' | 'payment_overdue' | 'membership_expiring' | 'inactive_member',
     canSms: boolean,
   ) => {
     setSendingMemberId(memberId);
+    setError('');
+    setNotice('');
+    const channel: 'sms' | 'in_app' = canSms ? 'sms' : 'in_app';
+    try {
+      const preview = await apiRequest<{
+        data: {
+          dryRun: boolean;
+          recipientCount: number;
+          eligibleSmsCount: number;
+          creditsNeeded: number;
+          quietHoursActive: boolean;
+        };
+      }>('/retention/remind', {
+        method: 'POST',
+        body: JSON.stringify({ memberId, eventType, channel, confirm: false }),
+      });
+      setConfirmRemind({
+        memberId,
+        memberName,
+        eventType,
+        channel,
+        recipientCount: preview.data.recipientCount,
+        eligibleSmsCount: preview.data.eligibleSmsCount,
+        creditsNeeded: preview.data.creditsNeeded,
+        quietHoursActive: preview.data.quietHoursActive,
+      });
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Failed to preview reminder');
+    } finally {
+      setSendingMemberId(null);
+    }
+  };
+
+  const confirmAndSendReminder = async () => {
+    if (!confirmRemind) return;
+    setSendingMemberId(confirmRemind.memberId);
     setError('');
     setNotice('');
     try {
@@ -151,7 +199,12 @@ export function RetentionBiPage() {
         '/retention/remind',
         {
           method: 'POST',
-          body: JSON.stringify({ memberId, eventType, channel: canSms ? 'sms' : 'in_app' }),
+          body: JSON.stringify({
+            memberId: confirmRemind.memberId,
+            eventType: confirmRemind.eventType,
+            channel: confirmRemind.channel,
+            confirm: true,
+          }),
         },
       );
       setNotice(
@@ -159,6 +212,7 @@ export function RetentionBiPage() {
           ? 'Already queued today for this member (duplicate skipped).'
           : `Reminder queued (${res.data.status.replace(/_/g, ' ')}${res.data.suppressedReason ? ` · ${res.data.suppressedReason}` : ''}).`,
       );
+      setConfirmRemind(null);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Failed to queue reminder');
     } finally {
@@ -197,7 +251,7 @@ export function RetentionBiPage() {
           className={`btn btn-sm ${tab === 'recovery' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setTab('recovery')}
         >
-          Revenue Recovery ({formatPhpCentavos(recovery?.totalRecoverableCentavos ?? 0)})
+          Revenue Recovery ({formatPhpCentavos(recovery?.overdueReceivablesCentavos ?? 0)} owed)
         </button>
         <button
           type="button"
@@ -271,7 +325,7 @@ export function RetentionBiPage() {
                             type="button"
                             className="btn btn-secondary btn-sm"
                             disabled={sendingMemberId === m.memberId}
-                            onClick={() => void sendReminder(m.memberId, m.suggestedAction, m.canSms)}
+                            onClick={() => void requestReminderPreview(m.memberId, m.fullName, m.suggestedAction, m.canSms)}
                           >
                             <Bell size={13} aria-hidden="true" />
                             <span>{sendingMemberId === m.memberId ? 'Queueing...' : m.canSms ? 'Send SMS' : 'Queue In-App'}</span>
@@ -289,23 +343,27 @@ export function RetentionBiPage() {
 
       {tab === 'recovery' && recovery && (
         <div style={{ display: 'grid', gap: 16 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
-            <div className="card">
-              <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', textTransform: 'uppercase' }}>Overdue Installments</div>
-              <div style={{ fontSize: '1.45rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+            <div className="card" style={{ borderLeft: '3px solid var(--status-danger-ink)' }}>
+              <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                Overdue Installment Balances (Real Owed)
+              </div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
                 {formatPhpCentavos(recovery.overdueReceivablesCentavos)}
               </div>
-            </div>
-            <div className="card">
-              <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', textTransform: 'uppercase' }}>Lapsed Renewal Potential</div>
-              <div style={{ fontSize: '1.45rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                {formatPhpCentavos(recovery.lapsedPotentialCentavos)}
+              <div style={{ fontSize: '0.76rem', color: 'var(--slate-500)', marginTop: 4 }}>
+                Unpaid amounts past due date on active installment schedules.
               </div>
             </div>
-            <div className="card">
-              <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', textTransform: 'uppercase' }}>Total Recoverable</div>
-              <div style={{ fontSize: '1.45rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                {formatPhpCentavos(recovery.totalRecoverableCentavos)}
+            <div className="card" style={{ borderLeft: '3px solid var(--slate-400)' }}>
+              <div style={{ fontSize: '0.74rem', color: 'var(--slate-500)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                Lapsed-Member Renewal Estimate (Projected Only)
+              </div>
+              <div style={{ fontSize: '1.45rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
+                {formatPhpCentavos(recovery.lapsedPotentialCentavos)}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--slate-500)', marginTop: 4 }}>
+                Estimate based on expired members' last plan price — NOT owed and NOT revenue.
               </div>
             </div>
           </div>
@@ -329,7 +387,7 @@ export function RetentionBiPage() {
                             type="button"
                             className="btn btn-secondary btn-sm"
                             disabled={sendingMemberId === it.memberId}
-                            onClick={() => void sendReminder(it.memberId, 'payment_overdue', true)}
+                            onClick={() => void requestReminderPreview(it.memberId, it.memberName, 'payment_overdue', true)}
                           >
                             <Bell size={13} aria-hidden="true" />
                             <span>Send Reminder</span>
@@ -344,7 +402,10 @@ export function RetentionBiPage() {
           </div>
 
           <div className="card">
-            <h2 style={{ fontSize: '0.98rem', margin: '0 0 10px' }}>Lapsed Members ({recovery.lapsedMembers.length})</h2>
+            <h2 style={{ fontSize: '0.98rem', margin: '0 0 4px' }}>Lapsed Members — Projected Estimate ({recovery.lapsedMembers.length})</h2>
+            <p style={{ fontSize: '0.78rem', color: 'var(--slate-500)', margin: '0 0 10px' }}>
+              Estimated from each expired member's previous plan price. Separate from real overdue balances above.
+            </p>
             {recovery.lapsedMembers.length === 0 ? (
               <EmptyState title="No lapsed members" description="No expired members waiting for renewal outreach." />
             ) : (
@@ -362,7 +423,7 @@ export function RetentionBiPage() {
                             type="button"
                             className="btn btn-secondary btn-sm"
                             disabled={sendingMemberId === m.memberId}
-                            onClick={() => void sendReminder(m.memberId, 'membership_expiring', true)}
+                            onClick={() => void requestReminderPreview(m.memberId, m.memberName, 'membership_expiring', true)}
                           >
                             <Bell size={13} aria-hidden="true" />
                             <span>Remind Renewal</span>
@@ -375,8 +436,6 @@ export function RetentionBiPage() {
               </div>
             )}
           </div>
-
-          <p style={{ fontSize: '0.78rem', color: 'var(--slate-500)', margin: 0 }}>{recovery.methodNote}</p>
         </div>
       )}
 
@@ -469,6 +528,19 @@ export function RetentionBiPage() {
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmRemind)}
+        title="Confirm Reminder Send"
+        description={
+          confirmRemind
+            ? `Queue reminder for ${confirmRemind.memberName}? Recipients: ${confirmRemind.recipientCount} · SMS credits needed: ${confirmRemind.creditsNeeded}${confirmRemind.quietHoursActive ? ' (Quiet hours active — queued until morning, 0 credits debited now).' : '.'}`
+            : ''
+        }
+        confirmLabel="Confirm & Queue"
+        busy={Boolean(confirmRemind && sendingMemberId === confirmRemind.memberId)}
+        onConfirm={() => void confirmAndSendReminder()}
+        onCancel={() => setConfirmRemind(null)}
+      />
     </div>
   );
 }
