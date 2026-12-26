@@ -145,51 +145,23 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   const v1 = new Hono<AppEnv>();
   v1.use('*', maintenanceGuard);
 
-  const EXPECTED_LATEST_MIGRATION = '0023_v5_member_portal.sql';
+  const EXPECTED_LATEST_MIGRATION = '0024_v5_ready_schema_migrations_grant.sql';
 
+  // Public readiness endpoint: minimal status only (NO migration names or DB internals).
   v1.get('/ready', async (c) => {
     const db = c.get('db');
-    let dbOk = false;
-    let latestMigration: string | null = null;
-    let migrationsCurrent = false;
+    let ready = false;
     try {
       await db.ping();
-      dbOk = true;
+      const mig = await db.withPlatformTx((tx) =>
+        tx.query<{ filename: string }>('SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1'),
+      );
+      const latest = mig.rows[0]?.filename ?? null;
+      ready = latest !== null && latest >= EXPECTED_LATEST_MIGRATION;
     } catch {
-      dbOk = false;
+      ready = false;
     }
-    if (dbOk) {
-      try {
-        const mig = await db.withPlatformTx((tx) =>
-          tx.query<{ filename: string }>('SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1'),
-        );
-        latestMigration = mig.rows[0]?.filename ?? null;
-        migrationsCurrent = latestMigration !== null && latestMigration >= EXPECTED_LATEST_MIGRATION;
-      } catch {
-        // Least-privilege gympulse_app may lack SELECT on schema_migrations; probe expected table.
-        try {
-          const probe = await db.withPlatformTx((tx) =>
-            tx.query<{ present: boolean }>(`SELECT to_regclass('public.member_portal_sessions') IS NOT NULL AS present`),
-          );
-          migrationsCurrent = Boolean(probe.rows[0]?.present);
-          latestMigration = migrationsCurrent ? `${EXPECTED_LATEST_MIGRATION} (schema-verified)` : null;
-        } catch {
-          migrationsCurrent = false;
-        }
-      }
-    }
-    const ready = dbOk && migrationsCurrent;
-    return c.json(
-      {
-        status: ready ? 'ready' : 'not_ready',
-        db: dbOk ? 'connected' : 'unreachable',
-        latestMigration,
-        expectedMigration: EXPECTED_LATEST_MIGRATION,
-        migrationsCurrent,
-        ts: new Date().toISOString(),
-      },
-      ready ? 200 : 503,
-    );
+    return c.json({ status: ready ? 'ready' : 'not_ready' }, ready ? 200 : 503);
   });
 
   v1.get('/health', async (c) => {

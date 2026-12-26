@@ -525,34 +525,20 @@ adminCostRoutes.get('/', rateLimit('read', 60), async (c) => {
 // ============================================================================
 adminPlatformMonitorRoutes.get('/v5-health', rateLimit('read', 60), async (c) => {
   const db = c.get('db');
-  const expectedMigration = '0023_v5_member_portal.sql';
+  const expectedMigration = '0024_v5_ready_schema_migrations_grant.sql';
   let dbOk = false;
   let latestMigration: string | null = null;
   let migrationsCurrent = false;
   try {
     await db.ping();
     dbOk = true;
+    const mig = await db.withPlatformTx((tx) =>
+      tx.query<{ filename: string }>('SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1'),
+    );
+    latestMigration = mig.rows[0]?.filename ?? null;
+    migrationsCurrent = latestMigration !== null && latestMigration >= expectedMigration;
   } catch {
-    dbOk = false;
-  }
-  if (dbOk) {
-    try {
-      const mig = await db.withPlatformTx((tx) =>
-        tx.query<{ filename: string }>('SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1'),
-      );
-      latestMigration = mig.rows[0]?.filename ?? null;
-      migrationsCurrent = latestMigration !== null && latestMigration >= expectedMigration;
-    } catch {
-      try {
-        const probe = await db.withPlatformTx((tx) =>
-          tx.query<{ present: boolean }>(`SELECT to_regclass('public.member_portal_sessions') IS NOT NULL AS present`),
-        );
-        migrationsCurrent = Boolean(probe.rows[0]?.present);
-        latestMigration = migrationsCurrent ? `${expectedMigration} (schema-verified)` : null;
-      } catch {
-        migrationsCurrent = false;
-      }
-    }
+    migrationsCurrent = false;
   }
   return c.json({
     data: {

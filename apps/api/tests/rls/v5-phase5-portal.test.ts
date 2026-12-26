@@ -307,10 +307,70 @@ describe.skipIf(!hasDbEnv)('v5 Phase 5 — Separate-Realm Member Portal & FORCE 
 
     const afterLock = await app.request('/api/v1/portal/exchange', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.11' },
       body: JSON.stringify({ gymSlug: orgSoloSlug, gymId: memberBGymId, code: freshCode }),
     });
-    expect([401, 429]).toContain(afterLock.status);
+    expect(afterLock.status).toBe(429);
+
+    // Issuing a brand-new code MUST NOT bypass per-member lockout within 15 min
+    const reissue = await app.request(`/api/v1/members/${memberBId}/portal-code`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerSoloCookie, 'X-CSRF-Token': ownerSoloCsrf },
+      body: JSON.stringify({}),
+    });
+    const reissuedCode = ((await reissue.json()) as any).data.code as string;
+    const afterReissue = await app.request('/api/v1/portal/exchange', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.12' },
+      body: JSON.stringify({ gymSlug: orgSoloSlug, gymId: memberBGymId, code: reissuedCode }),
+    });
+    expect(afterReissue.status).toBe(429);
+
+    // Dedicated per-IP rate limit (10/min/IP) returns 429 RATE_LIMITED on burst
+    const burstIp = '203.0.113.99';
+    let hitRateLimit = false;
+    for (let i = 0; i < 12; i++) {
+      const r = await app.request('/api/v1/portal/exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': burstIp },
+        body: JSON.stringify({ gymSlug: orgSoloSlug, gymId: memberBGymId, code: 'RATE-0000' }),
+      });
+      if (r.status === 429) {
+        const j = (await r.json()) as any;
+        if (j?.error?.code === 'RATE_LIMITED') hitRateLimit = true;
+      }
+    }
+    expect(hitRateLimit).toBe(true);
+  });
+
+  it('Fix-pack /ready returns minimal status only and portal_lookup_* functions are hardened', async () => {
+    const readyRes = await app.request('/api/v1/ready');
+    expect(readyRes.status).toBe(200);
+    const readyJson = (await readyRes.json()) as Record<string, unknown>;
+    expect(readyJson).toEqual({ status: 'ready' });
+    expect(Object.keys(readyJson)).toEqual(['status']);
+
+    // Verify SECURITY DEFINER + pinned search_path + PUBLIC execute revoked
+    const fnRes = await adminPool.query<{
+      proname: string;
+      prosecdef: boolean;
+      proconfig: string[] | null;
+      public_can_exec: boolean;
+    }>(
+      `SELECT p.proname, p.prosecdef, p.proconfig,
+              has_function_privilege('public', p.oid, 'EXECUTE') AS public_can_exec
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname IN ('portal_lookup_member_for_code', 'portal_lookup_session')
+        ORDER BY p.proname`,
+    );
+    expect(fnRes.rows).toHaveLength(2);
+    for (const row of fnRes.rows) {
+      expect(row.prosecdef).toBe(true);
+      expect(row.proconfig?.some((cfg) => cfg.startsWith('search_path='))).toBe(true);
+      expect(row.public_can_exec).toBe(false);
+    }
   });
 
   it('enables Multi-Branch extras (own receipt 200, other member receipt 404, cross-org 0 rows under FORCE RLS)', async () => {

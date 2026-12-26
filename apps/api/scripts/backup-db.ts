@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createPool } from '../src/db/client.js';
+import { requireBackupEncryptionKey } from '../src/lib/backup-key.js';
 
 const TABLES = [
   'brands',
@@ -37,15 +38,7 @@ async function main() {
     process.exit(1);
   }
 
-  const keyHex = process.env.BACKUP_ENCRYPTION_KEY?.trim();
-  const key =
-    keyHex && /^[a-f0-9]{64}$/i.test(keyHex)
-      ? Buffer.from(keyHex, 'hex')
-      : crypto.createHash('sha256').update(databaseUrl).digest();
-
-  if (!keyHex) {
-    console.log('Note: BACKUP_ENCRYPTION_KEY not set; using derived local key for dev backup test. Set a 32-byte hex key stored offline before S1 pilot.');
-  }
+  const key = requireBackupEncryptionKey(process.env.BACKUP_ENCRYPTION_KEY);
 
   const pool = createPool(databaseUrl, 2);
   try {

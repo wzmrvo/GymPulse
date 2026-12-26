@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createPool } from '../src/db/client.js';
+import { requireBackupEncryptionKey } from '../src/lib/backup-key.js';
 
 const TENANT_TABLES = [
   'organizations',
@@ -55,11 +56,7 @@ async function main() {
     throw new Error('Backup SHA-256 checksum mismatch!');
   }
 
-  const keyHex = process.env.BACKUP_ENCRYPTION_KEY?.trim();
-  const key =
-    keyHex && /^[a-f0-9]{64}$/i.test(keyHex)
-      ? Buffer.from(keyHex, 'hex')
-      : crypto.createHash('sha256').update(databaseUrl).digest();
+  const key = requireBackupEncryptionKey(process.env.BACKUP_ENCRYPTION_KEY);
 
   const iv = archive.subarray(0, 12);
   const tag = archive.subarray(12, 28);

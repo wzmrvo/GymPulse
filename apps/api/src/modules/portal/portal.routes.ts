@@ -197,7 +197,8 @@ portalStaffRoutes.post(
 );
 
 // ── MEMBER PORTAL PUBLIC EXCHANGE ──
-portalRoutes.post('/exchange', rateLimit('auth', 20), async (c) => {
+// Dedicated per-IP rate limit on public portal code exchange (10 attempts/min/IP).
+portalRoutes.post('/exchange', rateLimit('portal_exchange_ip', 10, 60_000), async (c) => {
   const input = exchangeSchema.parse(await c.req.json());
   const db = c.get('db');
   const submittedHash = await portalAuthProvider.hashSubmittedCode(input.code);
@@ -220,6 +221,22 @@ portalRoutes.post('/exchange', rateLimit('auth', 20), async (c) => {
   const expiresAt = new Date(Date.now() + PORTAL_SESSION_TTL_HOURS * 3_600_000);
 
   const result = await db.withTenantTx({ orgId: target.organization_id, userId: '' }, async (tx) => {
+    // Per-member lockout across ALL codes issued in the last 15 minutes (cannot bypass via re-issue).
+    const recentFailRes = await tx.query<{ total_attempts: string }>(
+      `SELECT COALESCE(sum(attempt_count), 0)::text AS total_attempts
+         FROM member_portal_codes
+        WHERE organization_id = $1 AND member_id = $2
+          AND created_at >= now() - interval '15 minutes'`,
+      [target.organization_id, target.member_id],
+    );
+    if (Number(recentFailRes.rows[0]?.total_attempts ?? '0') >= PORTAL_MAX_ATTEMPTS) {
+      return {
+        ok: false as const,
+        code: 'PORTAL_MEMBER_LOCKED',
+        message: 'Too many invalid attempts for this member. Please wait 15 minutes before trying again.',
+      };
+    }
+
     const codeRes = await tx.query<{
       id: string;
       code_hash: string;
@@ -274,7 +291,11 @@ portalRoutes.post('/exchange', rateLimit('auth', 20), async (c) => {
   });
 
   if (!result.ok) {
-    throw new AppError(result.code === 'PORTAL_CODE_LOCKED' ? 429 : 401, result.code, result.message);
+    throw new AppError(
+      result.code === 'PORTAL_CODE_LOCKED' || result.code === 'PORTAL_MEMBER_LOCKED' ? 429 : 401,
+      result.code,
+      result.message,
+    );
   }
 
   setCookie(c, PORTAL_SESSION_COOKIE, rawToken, {
