@@ -18,8 +18,18 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+interface V5HealthPayload {
+  dbOk: boolean;
+  latestMigration: string | null;
+  expectedMigration: string;
+  migrationsCurrent: boolean;
+  failureCounters: Record<string, { count: number; lastErrorAt: string | null; lastErrorCode: string | null }>;
+  ts: string;
+}
+
 export function AdminSystemPage() {
   const [status, setStatus] = useState<AdminSystemStatusDto | null>(null);
+  const [v5Health, setV5Health] = useState<V5HealthPayload | null>(null);
   const [storage, setStorage] = useState<AdminStorageOrgRowDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -28,12 +38,14 @@ export function AdminSystemPage() {
     setLoading(true);
     setError('');
     try {
-      const [sysRes, stRes] = await Promise.all([
+      const [sysRes, stRes, v5Res] = await Promise.all([
         apiRequest<{ data: AdminSystemStatusDto }>('/admin/system'),
         apiRequest<{ data: AdminStorageOrgRowDto[] }>('/admin/storage'),
+        apiRequest<{ data: V5HealthPayload }>('/admin/platform-monitor/v5-health').catch(() => null),
       ]);
       setStatus(sysRes.data);
       setStorage(stRes.data);
+      if (v5Res) setV5Health(v5Res.data);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to load system status');
     } finally {
@@ -143,6 +155,31 @@ export function AdminSystemPage() {
               )}
             </div>
           </div>
+
+          {v5Health && (
+            <div className="card" style={{ display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Readiness & Failure Counters</h2>
+                <StatusChip
+                  tone={v5Health.dbOk && v5Health.migrationsCurrent ? 'success' : 'warning'}
+                  label={v5Health.migrationsCurrent ? `Schema Current (${v5Health.latestMigration})` : 'Migrations Pending'}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                {Object.entries(v5Health.failureCounters).map(([k, v]) => (
+                  <div key={k} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px' }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--slate-500)', textTransform: 'uppercase' }}>
+                      {k.replace(/_/g, ' ')}
+                    </div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{v.count}</div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--slate-500)' }}>
+                      {v.lastErrorCode ? `Last: ${v.lastErrorCode}` : 'No failures'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="card">
             <h2 style={{ marginTop: 0, fontSize: '1.04rem', fontWeight: 700 }}>

@@ -10,6 +10,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../../context.js';
 import { AppError } from '../../lib/errors.js';
+import { recordOpsFailure } from '../../lib/ops-counters.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
 import { assertBranchScope, rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
@@ -663,6 +664,7 @@ paymentWebhookRoutes.post('/:provider', rateLimit('write', 120), async (c) => {
       timestampHeader: c.req.header('x-webhook-timestamp'),
     });
   } catch (err) {
+    recordOpsFailure('payment_webhook_failures', 'WEBHOOK_INVALID');
     throw new AppError(401, 'WEBHOOK_INVALID', err instanceof Error ? err.message : 'Invalid webhook');
   }
 

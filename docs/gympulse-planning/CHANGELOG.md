@@ -1,4 +1,20 @@
-# GYMPULSE Changelog — v5 Hardening, Finance, SMS, Retention & Migrations `0011`–`0022`
+# GYMPULSE Changelog — v5 Hardening, Finance, SMS, Retention, Member Portal & Migrations `0011`–`0023`
+
+## Branch `feat/v5-hardening-finance` (Final Run: Fixes, Phase 5 Member Portal & Phase 6 Hardening)
+- **Pre-Phase 5 Fixes:**
+  - Switched `sms-credits.service.ts` period keys & month-end expiry to `Asia/Manila` (`tests/unit/sms-period-manila.test.ts` `2/2`).
+  - `POST /api/v1/retention/remind` now requires confirm step (`confirm: false` dry-run returning `recipientCount` & `creditsNeeded`, `confirm: true` with cap `200`) + `ConfirmDialog` in `RetentionBiPage.tsx`.
+  - Separated **Overdue Installment Balances (Real Owed)** from **Lapsed-Member Renewal Estimate (Projected Only)** in `RetentionBiPage.tsx`.
+- **Phase 5 — Separate-Realm Member Portal (`0023_v5_member_portal.sql`, applied on `dev-v5` only):**
+  - Added `member_portal_codes` (hashed single-use, 15 min TTL, 5-attempt lockout) and `member_portal_sessions` (hashed token, revocable, `FORCE RLS`) + `portal_lookup_*` functions.
+  - Added `MemberPortalAuthProvider` interface (`StaffIssuedCodePortalAuthProvider` default, zero SMS cost), staff code-issue/revoke routes, `/api/v1/portal/*` read routes (basic all plans; multi-branch info & receipts gated on Multi-Branch+), mobile-first `/portal` UI (`360px`), and `Portal Code` button in `MemberProfileModal.tsx`.
+  - Verified in `tests/rls/v5-phase5-portal.test.ts` (`3/3`).
+- **Phase 6 — Hardening:**
+  - Encrypted backup & verify-restore executed on `dev-v5` (`ops:backup` exit `0`, `74,378` bytes, 23 tables; `ops:verify-restore` exit `0`, checksum/decrypt/FORCE RLS OK). Local `pg_restore` drill blocked (no local PostgreSQL CLI).
+  - Added `GET /api/v1/ready` (DB ping + schema check with `to_regclass` fallback for least-privilege `gympulse_app`, live-verified `HTTP 200`), `ops-counters.ts`, `GET /api/v1/admin/platform-monitor/v5-health`, and card in `AdminSystemPage.tsx`.
+  - Route-level `React.lazy` in `App.tsx` reduced main entry chunk from **831.14 kB → 224.68 kB** (73% reduction, zero warnings).
+  - Live Browser QA verified `/login`, `/portal`, and `/pricing` at `1280×800`, `768×1024`, `360×800` (zero overflow, zero console errors).
+  - Note: `production` (`br-orange-haze-bisgxu8n`) remains at **`0022`**; **`0023_v5_member_portal.sql`** must be applied at merge time.
 
 ## Branch `feat/v5-hardening-finance` (Fixes A–D, Phase 3.3/3.4 & Phase 4 Verified on `dev-v5`)
 - **Production Safety Guard & Fixes A–D:**

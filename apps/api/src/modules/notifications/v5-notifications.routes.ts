@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../../context.js';
 import type { DbQueryClient } from '../../db/client.js';
 import { AppError } from '../../lib/errors.js';
+import { recordOpsFailure } from '../../lib/ops-counters.js';
 import { constantTimeEqualHex } from '../../lib/tokens.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
@@ -167,6 +168,8 @@ export async function enqueueMemberNotificationInTx(
         } else {
           status = 'failed';
           errorCode = sendRes.errorCode ?? 'SEND_FAILED';
+          recordOpsFailure('sms_send_failures', errorCode);
+          recordOpsFailure('notification_queue_failures', errorCode);
           if (!debit.alreadyDebited) {
             await refundSmsCreditsAtomic(tx, {
               orgId: args.orgId,
@@ -400,6 +403,7 @@ smsWebhookRoutes.post('/semaphore', rateLimit('write', 120), async (c) => {
   const expected = await hmacSha256Hex(secret, `${tsSec}.${rawBody}`);
   const supplied = sigHeader.replace(/^sha256=/i, '').trim().toLowerCase();
   if (!constantTimeEqualHex(expected, supplied)) {
+    recordOpsFailure('sms_webhook_failures', 'WEBHOOK_INVALID');
     throw new AppError(401, 'WEBHOOK_INVALID', 'Invalid Semaphore webhook signature');
   }
 

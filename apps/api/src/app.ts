@@ -35,6 +35,7 @@ import { adminGymRankRoutes, gymrankRoutes } from './modules/gymrank/index.js';
 import { filesRoutes, memberImportRoutes, membersRoutes } from './modules/members/index.js';
 import { freezesRoutes, membershipsRoutes, plansRoutes } from './modules/memberships/index.js';
 import { notificationsRoutes, smsWebhookRoutes, v5NotificationRoutes } from './modules/notifications/index.js';
+import { portalRoutes, portalStaffRoutes } from './modules/portal/index.js';
 import {
   adminBrandsVerificationRoutes,
   organizationsRoutes,
@@ -144,6 +145,53 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   const v1 = new Hono<AppEnv>();
   v1.use('*', maintenanceGuard);
 
+  const EXPECTED_LATEST_MIGRATION = '0023_v5_member_portal.sql';
+
+  v1.get('/ready', async (c) => {
+    const db = c.get('db');
+    let dbOk = false;
+    let latestMigration: string | null = null;
+    let migrationsCurrent = false;
+    try {
+      await db.ping();
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    if (dbOk) {
+      try {
+        const mig = await db.withPlatformTx((tx) =>
+          tx.query<{ filename: string }>('SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1'),
+        );
+        latestMigration = mig.rows[0]?.filename ?? null;
+        migrationsCurrent = latestMigration !== null && latestMigration >= EXPECTED_LATEST_MIGRATION;
+      } catch {
+        // Least-privilege gympulse_app may lack SELECT on schema_migrations; probe expected table.
+        try {
+          const probe = await db.withPlatformTx((tx) =>
+            tx.query<{ present: boolean }>(`SELECT to_regclass('public.member_portal_sessions') IS NOT NULL AS present`),
+          );
+          migrationsCurrent = Boolean(probe.rows[0]?.present);
+          latestMigration = migrationsCurrent ? `${EXPECTED_LATEST_MIGRATION} (schema-verified)` : null;
+        } catch {
+          migrationsCurrent = false;
+        }
+      }
+    }
+    const ready = dbOk && migrationsCurrent;
+    return c.json(
+      {
+        status: ready ? 'ready' : 'not_ready',
+        db: dbOk ? 'connected' : 'unreachable',
+        latestMigration,
+        expectedMigration: EXPECTED_LATEST_MIGRATION,
+        migrationsCurrent,
+        ts: new Date().toISOString(),
+      },
+      ready ? 200 : 503,
+    );
+  });
+
   v1.get('/health', async (c) => {
     const db = c.get('db');
     let dbOk = false;
@@ -177,6 +225,8 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // M2 Daily Operations
   v1.route('/members/import', memberImportRoutes);
   v1.route('/members', membersRoutes);
+  v1.route('/members', portalStaffRoutes);
+  v1.route('/portal', portalRoutes);
   v1.route('/files', filesRoutes);
   v1.route('/plans', plansRoutes);
   v1.route('/memberships', membershipsRoutes);

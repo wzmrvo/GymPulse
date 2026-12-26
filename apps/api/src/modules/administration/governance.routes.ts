@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../../context.js';
 import { AppError } from '../../lib/errors.js';
+import { getOpsFailureCounters } from '../../lib/ops-counters.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCsrf } from '../../middleware/csrf.js';
 import { rateLimit, requireRoles, requireTenantOrg } from '../../middleware/rbac.js';
@@ -522,6 +523,49 @@ adminCostRoutes.get('/', rateLimit('read', 60), async (c) => {
 // P1: Super Admin Platform Monitor (aggregates & metadata only — zero member PII)
 // & Explicit Organization Lifecycle Actions (Suspend / Archive / Restore)
 // ============================================================================
+adminPlatformMonitorRoutes.get('/v5-health', rateLimit('read', 60), async (c) => {
+  const db = c.get('db');
+  const expectedMigration = '0023_v5_member_portal.sql';
+  let dbOk = false;
+  let latestMigration: string | null = null;
+  let migrationsCurrent = false;
+  try {
+    await db.ping();
+    dbOk = true;
+  } catch {
+    dbOk = false;
+  }
+  if (dbOk) {
+    try {
+      const mig = await db.withPlatformTx((tx) =>
+        tx.query<{ filename: string }>('SELECT filename FROM schema_migrations ORDER BY filename DESC LIMIT 1'),
+      );
+      latestMigration = mig.rows[0]?.filename ?? null;
+      migrationsCurrent = latestMigration !== null && latestMigration >= expectedMigration;
+    } catch {
+      try {
+        const probe = await db.withPlatformTx((tx) =>
+          tx.query<{ present: boolean }>(`SELECT to_regclass('public.member_portal_sessions') IS NOT NULL AS present`),
+        );
+        migrationsCurrent = Boolean(probe.rows[0]?.present);
+        latestMigration = migrationsCurrent ? `${expectedMigration} (schema-verified)` : null;
+      } catch {
+        migrationsCurrent = false;
+      }
+    }
+  }
+  return c.json({
+    data: {
+      dbOk,
+      latestMigration,
+      expectedMigration,
+      migrationsCurrent,
+      failureCounters: getOpsFailureCounters(),
+      ts: new Date().toISOString(),
+    },
+  });
+});
+
 adminPlatformMonitorRoutes.get('/', rateLimit('read', 60), async (c) => {
   const auth = c.get('auth');
   const db = c.get('db');

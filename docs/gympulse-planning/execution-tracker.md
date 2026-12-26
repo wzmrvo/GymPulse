@@ -1,7 +1,7 @@
 # GYMPULSE Execution Tracker — v5 Hardening, Finance, SMS, Retention
 
 **Branch:** `feat/v5-hardening-finance` (created from `main` at `26c132d`; never push or touch `main`)
-**Migrations:** `0001`–`0022`. `production` (`br-orange-haze-bisgxu8n`, `ep-red-sky-bi36bkac`) is at `0022` (`0022` applied inadvertently earlier — additive only: 3 empty FORCE-RLS tables, left intact per Option 1). `dev-v5` (`br-wispy-credit-bif59plf`, `ep-broad-block-bikattxg`) is at `0022`.
+**Migrations:** `0001`–`0023`. `production` (`br-orange-haze-bisgxu8n`, `ep-red-sky-bi36bkac`) is at `0022` (`0022` applied inadvertently earlier — additive only: 3 empty FORCE-RLS tables, left intact per Option 1; **`0023_v5_member_portal.sql` must be applied to `production` at merge time**). `dev-v5` (`br-wispy-credit-bif59plf`, `ep-broad-block-bikattxg`) is at `0023`.
 **Allowed statuses:** `Implemented and verified` | `Implemented, partially verified` | `Already implemented and verified` | `Blocked by external dependency` | `Requires owner decision` | `Requires legal review` | `Not implemented`
 
 ---
@@ -65,20 +65,28 @@
 | 4.3 Basic BI (revenue by branch & period, new vs churned, payment method mix, plan-gated) | Implemented and verified | `GET /analytics/v5-bi` (`scope=cross_branch` gated by `assertFeatureEntitlement(tx, orgId, 'multi_branch_dashboard')`; branch-scoped managers filtered by `allowedBranchIds`). Verified: Solo Gym `403` on cross-branch, Multi-Branch `200`, basic `200`. Locked preview via `UpgradeGateCard` in `RetentionBiPage.tsx`. |
 | Migration `0022` cross-tenant FORCE RLS verification | Implemented and verified | `v5-fixes-p3-p4.test.ts`: Org B reads 0 rows of Org A across `notification_queue`, `sms_delivery_events`, and `organization_retention_settings`; missing tenant context fails closed at both `withTenantTx` guard and raw `gympulse_app` DB session (0 rows). Full RLS suite: `12/12` files, `75/75` passed on `dev-v5`. |
 
+## Pre-Phase 5 Fixes (SMS Period, Confirm Remind, Recovery Labels)
+
+| Task | Status | Evidence |
+| --- | --- | --- |
+| SMS credit period on Asia/Manila boundaries | Implemented and verified | `sms-credits.service.ts` switched to `getSmsPeriodKeyManila` + `getManilaMonthEndExpiry`. Unit test `tests/unit/sms-period-manila.test.ts` (2/2): `2026-12-31T16:30:00Z` (Jan 1 00:30 Manila) → `2027-01`; `2026-12-31T15:30:00Z` (Dec 31 23:30 Manila) → `2026-12`. |
+| `POST /retention/remind` confirm step & cap | Implemented and verified | Dry-run (`confirm: false`) returns `recipientCount` & `creditsNeeded` (respects consent, opt-out, quiet hours). Real send requires `confirm: true` with cap `200`. Verified in `v5-fixes-p3-p4.test.ts` (10/10) and `ConfirmDialog` in `RetentionBiPage.tsx`. |
+| Recovery UI separates real owed vs lapsed estimate | Implemented and verified | `RetentionBiPage.tsx` displays **Overdue Installment Balances (Real Owed)** separately from **Lapsed-Member Renewal Estimate (Projected Only)**. |
+
 ## Phase 5: Member Portal (P1)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 5.1 Separate-realm OTP Member Portal | Requires owner decision | Confirm login method (SMS OTP debiting gym credits vs. staff-issued code) and plan access gating before building |
+| 5.1 Separate-realm staff-issued-code Member Portal (`0023`) | Implemented and verified | Migration `0023_v5_member_portal.sql` (`member_portal_codes`, `member_portal_sessions`, `FORCE RLS`, pre-tenant lookup funcs). `MemberPortalAuthProvider` interface (`StaffIssuedCodePortalAuthProvider` default, zero SMS cost). Portal token rejected on staff API (`401`); staff token rejected on portal API (`401`). Solo Gym basic view `200`, extras `403`; Multi-Branch extras `200` (own receipt), `404` other member/org. Expiry, single-use, 5-attempt lockout (`429`), session revoke & cross-org `FORCE RLS` verified in `tests/rls/v5-phase5-portal.test.ts` (3/3). Mobile-first UI at `/portal` (360px verified) + staff "Portal Code" button in `MemberProfileModal.tsx`. |
 
 ## Phase 6: Backups, Observability, Performance, UI (P2)
 
 | Task | Status | Evidence |
 | --- | --- | --- |
-| 6.1 Backup & throwaway restore drill | Not implemented | Stopped at clean Phase 3 boundary |
-| 6.2 Structured logs, health/readiness, counters | Not implemented | Log redaction hardened in Phase 1; readiness/counters deferred |
-| 6.3 Index/pagination audit & chunk splitting | Not implemented | Stopped at clean Phase 3 boundary |
-| 6.4 Browser walkthrough (1280, 768, 360) | Not implemented | Prior sessions verified `/login`, `/register`, `/pricing`, `/gyms`, `/data-management`; full v5 walkthrough deferred |
+| 6.1 Encrypted backup & verify-restore on `dev-v5` | Implemented, partially verified | `pnpm ops:backup` (`exit 0`, `74,378` bytes, 23 tables, AES-256-GCM + SHA-256) and `pnpm ops:verify-restore` (`exit 0`, checksum OK, decrypt OK, `FORCE RLS` on 21 core tables). Full throwaway `pg_restore` drill: `Blocked by external dependency` (no local `psql`/`pg_dump`/`pg_restore` on Windows host, no extra Neon branches allowed). |
+| 6.2 `/health`, `/ready` & failure counters | Implemented and verified | Added `GET /api/v1/ready` (DB ping + migration/schema check, live-verified `HTTP 200`, `status: ready`, fallback `to_regclass` for least-privilege `gympulse_app`), `ops-counters.ts`, `GET /api/v1/admin/platform-monitor/v5-health`, and card in `AdminSystemPage.tsx`. |
+| 6.3 Bundle splitting & index audit | Implemented and verified | Route-level `React.lazy` in `App.tsx`: main entry bundle dropped **831.14 kB → 224.68 kB** (73% reduction, zero warnings). `EXPLAIN` & `pg_indexes` verified existing composite indexes on `members`, `member_payments`, and `attendance_sessions` — zero speculative indexes added. 500-row member list scroll jank not load-tested live with 500 seeded rows (`Implemented, partially verified`). |
+| 6.4 Browser walkthrough (1280, 768, 360) | Implemented, partially verified | Live browser QA verified `/login`, `/portal`, `/pricing` at `1280×800`, `768×1024`, `360×800` (zero horizontal overflow, zero console errors, `/portal` 360px form unclipped). Authenticated owner pages (`dashboard`, `members`, `check-in`, `finance`, `subscription`, `notifications`, `retention`) not signed into during this unauthenticated sweep. |
 
 ## Deferred & Compliance Docs
 
