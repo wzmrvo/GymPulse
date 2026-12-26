@@ -263,6 +263,26 @@ describe.skipIf(!hasDbEnv)('Phase 4 Extension — Member Subscription Monitoring
     expect(gcashPay.status).toBe('pending');
     expect(gcashPay.paymentMethod).toBe('gcash');
     expect(gcashPay.externalReference).toBe(`GCASH-${suffix}`);
+
+    // Delete guard: membership linked to CONFIRMED payment (newMmId) MUST be blocked (409)!
+    const blockDel = await app.request(`/api/v1/subscription-monitoring/memberships/${newMmId}`, {
+      method: 'DELETE',
+      headers: { Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+    });
+    expect(blockDel.status).toBe(409);
+    expect(((await blockDel.json()) as any).error?.code).toBe('CONFIRMED_PAYMENT_LINKED');
+
+    // Deleting an unconfirmed/duplicate membership removes it from DB while keeping payment row intact!
+    const gcashMmId = gaJson.data.id as string;
+    const okDel = await app.request(`/api/v1/subscription-monitoring/memberships/${gcashMmId}`, {
+      method: 'DELETE',
+      headers: { Cookie: ownerACookie, 'X-CSRF-Token': ownerACsrf },
+    });
+    expect(okDel.status).toBe(200);
+    const gone = await adminPool.query(`SELECT 1 FROM member_memberships WHERE organization_id = $1 AND id = $2`, [orgAId, gcashMmId]);
+    expect(gone.rowCount).toBe(0);
+    const payPreserved = await adminPool.query(`SELECT 1 FROM member_payments WHERE organization_id = $1 AND id = $2`, [orgAId, gaJson.data.paymentId]);
+    expect(payPreserved.rowCount).toBe(1);
   });
 
   it('versions SMS templates, rejects unknown variables, updates phone/consent WITHOUT changing gymId, and blocks dispatch without credits', async () => {

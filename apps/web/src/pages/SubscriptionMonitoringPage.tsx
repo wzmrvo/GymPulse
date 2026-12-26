@@ -1,5 +1,5 @@
 import { formatCentavos } from '@gympulse/shared';
-import { Bell, CalendarClock, Eye, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Search } from 'lucide-react';
+import { Bell, CalendarClock, Eye, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState, ErrorBanner, LoadingState, StatusChip } from '../components/StateViews';
@@ -189,6 +189,21 @@ export function SubscriptionMonitoringPage() {
             ? 'This membership period already has a renewal record.'
             : `Renewed: ${res.data.startDate} to ${res.data.endDate}. Cancelled ${res.data.cancelledOldReminders} prior pending reminder(s).`,
         );
+      },
+    });
+  };
+
+  const handleDeleteHistory = (item: MonitoringDashboard['items'][number]) => {
+    setConfirmAction({
+      title: 'Delete Membership History Record?',
+      description: `Permanently delete ${item.memberName}'s ${item.planName} record (${item.startDate} → ${item.endDate}) and its reminders from the database to free storage. Any confirmed payment records in Finance remain protected and cannot be deleted.`,
+      confirmLabel: 'Delete Record',
+      danger: true,
+      onRun: async () => {
+        await apiRequest(`/subscription-monitoring/memberships/${item.membershipId}`, {
+          method: 'DELETE',
+        });
+        setNotice(`Deleted membership history record for ${item.memberName} (${item.planName}).`);
       },
     });
   };
@@ -471,14 +486,22 @@ export function SubscriptionMonitoringPage() {
                                 <span>Renew</span>
                               </button>
                             )}
-                            {isManagerOrOwner && it.lifecycleState === 'active' && (
-                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleTransition(it, 'extend')}>+7d</button>
-                            )}
                             {isManagerOrOwner && it.lifecycleState === 'suspended' && (
                               <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleTransition(it, 'reactivate')}>Reactivate</button>
                             )}
                             {isManagerOrOwner && it.lifecycleState === 'active' && (
                               <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleTransition(it, 'suspend')}>Suspend</button>
+                            )}
+                            {isOwner && (
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                title="Delete membership history record from database (confirmed payments are protected)"
+                                onClick={() => handleDeleteHistory(it)}
+                              >
+                                <Trash2 size={12} aria-hidden="true" />
+                                <span>Delete</span>
+                              </button>
                             )}
                           </div>
                         </td>

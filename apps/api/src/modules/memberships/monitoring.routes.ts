@@ -863,6 +863,106 @@ subscriptionMonitoringRoutes.post(
   },
 );
 
+// ── 3b. DELETE MEMBERSHIP HISTORY ROW (owner-only, protects confirmed financial records per Stage A) ──
+subscriptionMonitoringRoutes.delete(
+  '/memberships/:id',
+  requireRoles('owner'),
+  requireCsrf,
+  rateLimit('write', 30),
+  async (c) => {
+    const auth = c.get('auth');
+    const orgId = requireTenantOrg(auth);
+    const mmId = c.req.param('id');
+    const db = c.get('db');
+    const requestId = c.get('requestId');
+
+    const result = await db.withTenantTx({ orgId, userId: auth.userId }, async (tx) => {
+      const mmRes = await tx.query<{
+        id: string;
+        member_id: string;
+        branch_id: string;
+        plan_id: string;
+        start_date: string;
+        current_end_date: string;
+        lifecycle_state: string;
+      }>(
+        `SELECT id, member_id, branch_id, plan_id, start_date::text, current_end_date::text, lifecycle_state
+           FROM member_memberships WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+        [orgId, mmId],
+      );
+      const mm = mmRes.rows[0];
+      if (!mm) throw new AppError(404, 'NOT_FOUND', 'Membership record not found');
+      assertBranchScope(auth, mm.branch_id);
+
+      // V5 Stage A financial integrity: NEVER allow deleting memberships tied to confirmed payments!
+      const confirmedPayRes = await tx.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM member_payments
+          WHERE organization_id = $1 AND member_membership_id = $2 AND status = 'confirmed'`,
+        [orgId, mmId],
+      );
+      if (Number(confirmedPayRes.rows[0]?.cnt ?? '0') > 0) {
+        throw new AppError(
+          409,
+          'CONFIRMED_PAYMENT_LINKED',
+          'Cannot delete a membership linked to a confirmed payment. Financial records are protected; void/refund in Finance or cancel this membership instead.',
+        );
+      }
+
+      // Preserve any unconfirmed member_payments & attendance records by unlinking FK (zero financial deletions!)
+      await tx.query(
+        `UPDATE member_payments SET member_membership_id = NULL
+          WHERE organization_id = $1 AND member_membership_id = $2 AND status <> 'confirmed'`,
+        [orgId, mmId],
+      );
+      await tx.query(
+        `UPDATE attendance_sessions SET member_membership_id = NULL
+          WHERE organization_id = $1 AND member_membership_id = $2`,
+        [orgId, mmId],
+      );
+      await tx.query(
+        `UPDATE installment_plans SET member_membership_id = NULL
+          WHERE organization_id = $1 AND member_membership_id = $2`,
+        [orgId, mmId],
+      );
+      await tx.query(
+        `UPDATE member_memberships SET renewal_of_id = NULL
+          WHERE organization_id = $1 AND renewal_of_id = $2`,
+        [orgId, mmId],
+      );
+
+      // Remove non-financial child records & the membership row from PostgreSQL
+      await tx.query(`DELETE FROM scheduled_membership_reminders WHERE organization_id = $1 AND member_membership_id = $2`, [orgId, mmId]);
+      await tx.query(`DELETE FROM membership_lifecycle_events WHERE organization_id = $1 AND member_membership_id = $2`, [orgId, mmId]);
+      await tx.query(`DELETE FROM membership_freezes WHERE organization_id = $1 AND member_membership_id = $2`, [orgId, mmId]);
+      await tx.query(`DELETE FROM member_membership_branches WHERE organization_id = $1 AND member_membership_id = $2`, [orgId, mmId]);
+      await tx.query(`DELETE FROM member_memberships WHERE organization_id = $1 AND id = $2`, [orgId, mmId]);
+
+      await writeAuditEvent(tx, {
+        organizationId: orgId,
+        branchId: mm.branch_id,
+        actorUserId: auth.userId,
+        actorRole: auth.role,
+        action: 'membership.deleted_history',
+        entityType: 'member_membership',
+        entityId: mmId,
+        beforeJson: {
+          memberId: mm.member_id,
+          planId: mm.plan_id,
+          startDate: String(mm.start_date).slice(0, 10),
+          endDate: String(mm.current_end_date).slice(0, 10),
+          lifecycleState: mm.lifecycle_state,
+        },
+        reason: 'Owner deleted membership history record for storage management',
+        requestId,
+      });
+
+      return { deleted: true, id: mmId };
+    });
+
+    return c.json({ data: result }, 200);
+  },
+);
+
 // ── 4. MEMBER PROFILE SUBSCRIPTION SUMMARY + SMS PREFS ──
 subscriptionMonitoringRoutes.get(
   '/members/:memberId/summary',
