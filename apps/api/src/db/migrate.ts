@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool } from './client.js';
+import { assertSafeDatabaseTarget } from './prod-guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
@@ -13,6 +14,7 @@ async function main() {
     console.error('Missing DATABASE_URL in environment (.env). Aborting migration.');
     process.exit(1);
   }
+  assertSafeDatabaseTarget(databaseUrl, { label: 'db:migrate' });
 
   const pool = createPool(databaseUrl, 2);
   const client = await pool.connect();
