@@ -195,11 +195,13 @@ export function SubscriptionMonitoringPage() {
     });
   };
 
-  const visibleIds = dash?.items.map((it) => it.membershipId) ?? [];
-  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+  const expiredVisibleIds =
+    dash?.items.filter((it) => it.lifecycleState === 'expired').map((it) => it.membershipId) ?? [];
+  const allExpiredSelected =
+    expiredVisibleIds.length > 0 && expiredVisibleIds.every((id) => selectedIds.includes(id));
 
   const toggleSelectAll = () => {
-    setSelectedIds(allSelected ? [] : visibleIds);
+    setSelectedIds(allExpiredSelected ? [] : expiredVisibleIds);
   };
 
   const toggleSelectOne = (id: string) => {
@@ -529,8 +531,10 @@ export function SubscriptionMonitoringPage() {
                         <th style={{ width: 34 }}>
                           <input
                             type="checkbox"
-                            aria-label="Select all visible memberships"
-                            checked={allSelected}
+                            aria-label="Select all expired memberships"
+                            title={expiredVisibleIds.length > 0 ? `Select all expired (${expiredVisibleIds.length})` : 'No expired memberships to select'}
+                            disabled={expiredVisibleIds.length === 0}
+                            checked={allExpiredSelected}
                             onChange={toggleSelectAll}
                           />
                         </th>
